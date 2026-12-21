@@ -35,6 +35,9 @@ once, which folder to search, which formats to look for, the startup check,
 and whether to move originals to a `Backup` folder (on by default). Existing
 files are never overwritten.
 
+The plugin checks for a new version once a day when Wi-Fi is on, and asks
+before installing it. You can switch this off in **Updates**.
+
 ## Notes
 
 - DOC files lose bold and italic. DOCX and ODT keep them.
@@ -49,6 +52,7 @@ The converter is plain Lua and runs on a PC:
 ```sh
 luajit tests/run.lua book.fb2 out.epub
 python3 tests/edgecases.py /tmp/work epubcheck.jar
+luajit tests/update_test.lua /tmp/work
 ```
 
 ## License

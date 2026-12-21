@@ -6,5 +6,5 @@ return {
     name = "epubconverter",
     fullname = L.t("name"),
     description = L.t("desc"),
-    version = "2.2",
+    version = "2.3",
 }

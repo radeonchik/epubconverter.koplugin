@@ -26,6 +26,7 @@ local _ = require("gettext")
 local Conv = require("epubconv")
 local L = require("epubconv_i18n")
 local Scan = require("epubconv_scan")
+local Update = require("epubconv_update")
 local T = L.t
 
 local EPUBConverter = WidgetContainer:extend{
@@ -59,6 +60,8 @@ local function settings()
     if s.backup_original == nil then s.backup_original = true end
     if s.open_after == nil then s.open_after = false end
     if s.auto_scan == nil then s.auto_scan = true end
+    if s.auto_update == nil then s.auto_update = true end
+    -- s.last_update_check: os.time() of the last successful check; s.skip_version: "Skip this version"
     s.declined = s.declined or {}   -- files the user chose not to convert
     s.formats = s.formats or {}     -- format id -> false when switched off
     -- s.scan_dir: folder to search; nil = KOReader's home folder
@@ -81,7 +84,9 @@ local function open_zip(path)
     return {
         list = function() return names end,
         read = function(_, name) return r:extractToMemory(name) end,
-        close = function() r:close() end,
+        close = function()
+            if r then r:close() r = nil end
+        end,
     }
 end
 
@@ -227,6 +232,213 @@ function EPUBConverter:convertFiles(files)
         UIManager:nextTick(step)
     end
     UIManager:nextTick(step)
+end
+
+
+---------------------------------------------------------------- updates from GitHub
+
+local installed_version      -- read from our own _meta.lua at init
+local update_ready           -- version installed this session, waiting for a restart
+local update_checked_this_session = false
+
+local function read_file(path)
+    local f = io.open(path, "rb")
+    if not f then return nil end
+    local data = f:read("*a")
+    f:close()
+    return data
+end
+
+local UA = "KOReader-epubconverter"
+
+-- GET url -> body | nil, err
+local function http_get(url)
+    local http = require("socket.http")
+    local socket = require("socket")
+    local socketutil = require("socketutil")
+    local chunks = {}
+    socketutil:set_timeout(socketutil.LARGE_BLOCK_TIMEOUT, socketutil.LARGE_TOTAL_TIMEOUT)
+    local code, _, status = socket.skip(1, http.request{
+        url = url,
+        method = "GET",
+        headers = { ["User-Agent"] = UA, ["Accept"] = "application/vnd.github+json" },
+        sink = socketutil.table_sink(chunks),
+        redirect = true,
+    })
+    socketutil:reset_timeout()
+    if code == 200 then return table.concat(chunks) end
+    -- GitHub explains rate limits and the like in the JSON body
+    local body = table.concat(chunks)
+    local msg = body:match('"message"%s*:%s*"([^"]+)"')
+    return nil, msg or tostring(status or code)
+end
+
+-- download url into path -> true | nil, err
+local function http_download(url, path)
+    local http = require("socket.http")
+    local socket = require("socket")
+    local socketutil = require("socketutil")
+    local f, err = io.open(path, "wb")
+    if not f then return nil, err end
+    socketutil:set_timeout(socketutil.FILE_BLOCK_TIMEOUT, socketutil.FILE_TOTAL_TIMEOUT)
+    local code, _, status = socket.skip(1, http.request{
+        url = url,
+        method = "GET",
+        headers = { ["User-Agent"] = UA },
+        sink = socketutil.file_sink(f),
+        redirect = true,
+    })
+    socketutil:reset_timeout()
+    pcall(f.close, f)     -- the sink closes it on success; harmless twice
+    if code ~= 200 then
+        os.remove(path)
+        return nil, tostring(status or code)
+    end
+    return true
+end
+
+local real_fs = {
+    write = function(path, data)
+        local f, err = io.open(path, "wb")
+        if not f then return nil, err end
+        local ok, werr = f:write(data)
+        local cok, cerr = f:close()
+        if not ok then return nil, werr end
+        if not cok then return nil, cerr end
+        return true
+    end,
+    rename = os.rename,
+    remove = os.remove,
+    mkdir = function(path) return lfs.mkdir(path) end,
+    is_dir = function(path) return lfs.attributes(path, "mode") == "directory" end,
+}
+
+-- manual: from the menu (says what happened, may ask to turn Wi-Fi on);
+-- otherwise the daily check (silent unless there is a new version)
+function EPUBConverter:checkForUpdates(manual)
+    L.set_lang(L.koreader_lang())
+    if update_ready then
+        if manual then UIManager:show(InfoMessage:new{ text = T("upd_pending", update_ready) }) end
+        return
+    end
+    local msg
+    if manual then
+        msg = InfoMessage:new{ text = T("upd_checking"), dismissable = false }
+        UIManager:show(msg)
+        UIManager:forceRePaint()
+    end
+    UIManager:nextTick(function()
+        local json = require("json")
+        local ok, info, err = pcall(Update.check, http_get, json.decode, installed_version)
+        if msg then UIManager:close(msg) end
+        if not ok then info, err = nil, info end
+        if not info then
+            logger.warn("epubconverter: update check failed", err)
+            if manual then UIManager:show(InfoMessage:new{ text = T("upd_check_failed", tostring(err)) }) end
+            return
+        end
+        local s = settings()
+        s.last_update_check = os.time()
+        save_settings(s)
+        update_checked_this_session = true
+        if not info.newer then
+            if manual then UIManager:show(InfoMessage:new{ text = T("upd_latest", installed_version or "?") }) end
+            return
+        end
+        if not manual and s.skip_version == info.version then return end
+        self:offerUpdate(info, manual)
+    end)
+end
+
+function EPUBConverter:offerUpdate(info, manual)
+    local text = T("upd_available", info.version, installed_version or "?")
+    if info.notes ~= "" then text = text .. "\n\n" .. info.notes end
+    local box = ConfirmBox:new{
+        text = text,
+        ok_text = T("upd_install"),
+        cancel_text = T("upd_later"),
+        ok_callback = function() self:installUpdate(info) end,
+        other_buttons_first = true,
+        other_buttons = not manual and {{
+            {
+                text = T("upd_skip"),
+                callback = function()
+                    local s = settings()
+                    s.skip_version = info.version
+                    save_settings(s)
+                end,
+            },
+        }} or nil,
+    }
+    UIManager:show(box)
+end
+
+function EPUBConverter:installUpdate(info)
+    if not info.url then
+        UIManager:show(InfoMessage:new{ text = T("upd_failed", "no " .. Update.ASSET .. " in the release") })
+        return
+    end
+    local msg = InfoMessage:new{ text = T("upd_downloading", info.version), dismissable = false }
+    UIManager:show(msg)
+    UIManager:forceRePaint()
+    UIManager:nextTick(function()
+        local zip_path = self.path .. ".update.zip"    -- next to the plugin folder
+        local function fail(err)
+            os.remove(zip_path)
+            UIManager:close(msg)
+            logger.warn("epubconverter: update failed", err)
+            UIManager:show(InfoMessage:new{ text = T("upd_failed", tostring(err)) })
+        end
+        local ok, err = http_download(info.url, zip_path)
+        if not ok then return fail(err) end
+        local size = lfs.attributes(zip_path, "size")
+        if info.size and size ~= info.size then
+            return fail(string.format("download incomplete (%s of %d bytes)", tostring(size), info.size))
+        end
+        local zip = open_zip(zip_path)
+        if not zip then return fail(T("e_zip_open")) end
+        local pok, version, ierr = pcall(Update.install, zip, self.path, real_fs, installed_version)
+        pcall(zip.close, zip)
+        if not pok then version, ierr = nil, version end
+        if not version then return fail(ierr) end
+        os.remove(zip_path)
+        UIManager:close(msg)
+        update_ready = version
+        UIManager:show(ConfirmBox:new{
+            text = T("upd_done", version),
+            ok_text = T("upd_restart"),
+            cancel_text = T("upd_later"),
+            ok_callback = function() UIManager:askForRestart() end,
+        })
+    end)
+end
+
+-- Once a day, only if Wi-Fi is already on; never turns it on.
+function EPUBConverter:updateOnStartup()
+    local s = settings()
+    if update_checked_this_session or not s.auto_update or not installed_version then return end
+    if not Update.due(s.last_update_check, os.time()) then return end
+    update_checked_this_session = true
+    local tries = 0
+    local function attempt()
+        tries = tries + 1
+        local fm = FileManager.instance
+        if not fm or fm.tearing_down then
+            update_checked_this_session = false     -- try with the next file browser
+            return
+        end
+        -- wait while something else is on screen (the list of found books, a book, a menu)
+        local ReaderUI = package.loaded["apps/reader/readerui"]
+        local busy = (ReaderUI and ReaderUI.instance) or UIManager:getTopmostVisibleWidget() ~= fm
+        if busy then
+            if tries < 20 then UIManager:scheduleIn(30, attempt) else update_checked_this_session = false end
+            return
+        end
+        local okn, NetworkMgr = pcall(require, "ui/network/manager")
+        if not okn or not NetworkMgr:isConnected() or not NetworkMgr:isOnline() then return end
+        self:checkForUpdates(false)
+    end
+    UIManager:scheduleIn(15, attempt)
 end
 
 
@@ -484,10 +696,14 @@ function EPUBConverter:init()
             end,
         }}
     end)
+    if not installed_version and self.path then
+        installed_version = Update.meta_version(read_file(self.path .. "/_meta.lua"))
+    end
     if self.ui and self.ui.menu then
         self.ui.menu:registerToMainMenu(self)
     end
     self:scanOnStartup()
+    self:updateOnStartup()
 end
 
 local function toggle(key)
@@ -589,6 +805,20 @@ function EPUBConverter:addToMainMenu(menu_items)
             -- what happens to files
             with(toggle("backup_original"), { text = T("opt_backup") }),
             with(toggle("open_after"), { text = T("opt_open"), separator = true }),
+            {
+                text = T("upd_menu"),
+                sub_item_table = {
+                    { text = T("upd_check"), callback = function()
+                        local NetworkMgr = require("ui/network/manager")
+                        NetworkMgr:runWhenOnline(function() self:checkForUpdates(true) end)
+                    end },
+                    with(toggle("auto_update"), { text = T("upd_auto"), help_text = T("upd_auto_help") }),
+                    {
+                        text_func = function() return T("upd_version", installed_version or "?") end,
+                        enabled_func = function() return false end,
+                    },
+                },
+            },
             {
                 text = T("help"),
                 keep_menu_open = true,

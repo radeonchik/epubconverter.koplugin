@@ -1,5 +1,5 @@
 -- Smoke test of main.lua with stubbed KOReader modules.
--- luajit tests/ui_smoke.lua <workdir-with-books> [scan|settings]
+-- luajit tests/ui_smoke.lua <workdir-with-books> [scan|settings|update]
 --   default: long-press "To EPUB" on every file
 --   scan:    startup scan of the home folder, checklist, convert / don't convert
 package.path = "./?.lua;./tests/?.lua;" .. package.path
@@ -124,6 +124,203 @@ local function find_item(items, key)
     for _, it in ipairs(items) do if it.key == key then return it end end
 end
 
+if arg[2] == "update" then
+    local function check(cond, msg) print((cond and "PASS " or "FAIL ") .. msg) if not cond then os.exit(1) end end
+    local function top() return window_stack[#window_stack] end
+    local function read(path) local f = io.open(path, "rb") if not f then return nil end local d = f:read("*a") f:close() return d end
+    local fm = FileManager.instance
+    window_stack[1] = fm                                 -- the file browser is on screen
+    -- a copy of the plugin that will update itself
+    local dir = work .. "/plugins/epubconverter.koplugin"
+    os.execute("rm -rf " .. sh_quote(work .. "/plugins") .. " && mkdir -p " .. sh_quote(dir) .. " && cp *.lua " .. sh_quote(dir))
+    -- the new release: same code, version 9.9
+    local zip = work .. "/release.zip"
+    os.execute("python3 -I -c " .. sh_quote([[
+import sys, zipfile, glob, os, re
+out = sys.argv[1]
+with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+    for f in sorted(glob.glob("*.lua")):
+        data = open(f, encoding="utf-8").read()
+        if f == "_meta.lua": data = re.sub(r'version = "[^"]+"', 'version = "9.9"', data)
+        z.writestr("epubconverter.koplugin/" + f, data)
+]]) .. " " .. sh_quote(zip))
+    local zip_data = read(zip)
+
+    -- network stubs
+    local net = { online = true, calls = 0, release_status = 200, asset_status = 200, version = "v9.9" }
+    local function release_json()
+        return string.format('{"tag_name":"%s","html_url":"https://x","body":"### New\\n- **Self-update**",'
+            .. '"assets":[{"name":"epubconverter.koplugin.zip","browser_download_url":"https://dl/p.zip","size":%d}]}',
+            net.version, #zip_data)
+    end
+    package.preload["socket"] = function() return { skip = function(n, ...) return select(n + 1, ...) end } end
+    package.preload["socketutil"] = function()
+        return {
+            LARGE_BLOCK_TIMEOUT = 10, LARGE_TOTAL_TIMEOUT = 30, FILE_BLOCK_TIMEOUT = 15, FILE_TOTAL_TIMEOUT = 60,
+            set_timeout = function() end, reset_timeout = function() end,
+            table_sink = function(t) return function(chunk) if chunk then t[#t + 1] = chunk end return 1 end end,
+            file_sink = function(f) return function(chunk) if chunk then return f:write(chunk) end f:close() return 1 end end,
+        }
+    end
+    package.preload["socket.http"] = function()
+        return { request = function(req)
+            net.calls = net.calls + 1
+            net.last_ua = req.headers and req.headers["User-Agent"]
+            if req.url:find("api.github.com", 1, true) then
+                if net.release_status ~= 200 then return 1, net.release_status, {}, "HTTP/1.1 " .. net.release_status end
+                req.sink(release_json()) req.sink(nil)
+            else
+                if net.asset_status ~= 200 then return 1, net.asset_status, {}, "HTTP/1.1 " .. net.asset_status .. " Not Found" end
+                req.sink(net.truncate and zip_data:sub(1, 100) or zip_data) req.sink(nil)
+            end
+            return 1, 200, {}, "HTTP/1.1 200 OK"
+        end }
+    end
+    -- KOReader's json: decode with python, as in tests/update_test.lua
+    package.preload["json"] = function()
+        return { decode = function(text)
+            local tmp = work .. "/j.json"
+            local f = io.open(tmp, "wb") f:write(text) f:close()
+            local pp = io.popen("python3 -I -c " .. sh_quote([[
+import json, sys
+def lua(v):
+    if v is None: return "nil"
+    if isinstance(v, bool): return "true" if v else "false"
+    if isinstance(v, (int, float)): return repr(v)
+    if isinstance(v, str): return "'" + "".join("\\%d" % b for b in v.encode()) + "'"
+    if isinstance(v, list): return "{" + ",".join(lua(x) for x in v) + "}"
+    return "{" + ",".join("[" + lua(k) + "]=" + lua(x) for k, x in v.items()) + "}"
+print("return " + lua(json.load(open(sys.argv[1], encoding="utf-8"))))
+]]) .. " " .. sh_quote(tmp))
+            local src = pp:read("*a") pp:close()
+            return assert(loadstring(src))()
+        end }
+    end
+    local NetworkMgr = {
+        isConnected = function() return net.online end,
+        isOnline = function() return net.online end,
+        runWhenOnline = function(_, cb) if net.online then cb() else net.asked_wifi = true end end,
+    }
+    package.preload["ui/network/manager"] = function() return NetworkMgr end
+    local restarted = false
+    UIManager.askForRestart = function() restarted = true end
+
+    local items
+    local function start()
+        -- a fresh KOReader session: module state starts over
+        package.loaded["epubconv_update"] = nil
+        local Plugin = dofile("main.lua")
+        items = {}
+        fm.menu = { registerToMainMenu = function(_, p) p:addToMainMenu(items) end }
+        local plugin = Plugin:new{ ui = fm, path = dir }
+        plugin:init()
+        return plugin
+    end
+    local function upd_menu()
+        for _, it in ipairs(items.epubconverter.sub_item_table) do
+            if it.text == "Updates" then return it.sub_item_table end
+        end
+    end
+    local function close_all() while #window_stack > 1 do table.remove(window_stack) end end
+
+    settings_store.home_dir = work .. "/nonexistent"     -- no startup book scan here
+    -- 1. automatic check at startup offers the update, with "Skip this version"
+    local plugin = start()
+    run_queue()
+    local box = top()
+    check(getmetatable(box) == ConfirmBox and box.text:find("9.9", 1, true) and box.text:find("• Self-update", 1, true),
+          "startup check offers 9.9: " .. tostring(box.text):gsub("\n", " | "))
+    check(net.last_ua == "KOReader-epubconverter", "generic User-Agent")
+    check(box.other_buttons and box.other_buttons[1][1].text == "Skip this version", "skip button on the automatic offer")
+    box.other_buttons[1][1].callback() close_all()
+    check(settings_store.epubconverter.skip_version == "9.9", "skipped version remembered")
+    local version_item = upd_menu()[3]
+    check(version_item.text_func():find("2.2", 1, true) and not version_item.enabled_func(), "menu shows installed version")
+
+    -- 2. next day: skipped version is not offered again; no second check the same day
+    settings_store.epubconverter.last_update_check = os.time() - 25 * 3600
+    plugin = start() run_queue()
+    check(top() == fm, "skipped version stays quiet")
+    local calls = net.calls
+    plugin = start() run_queue()
+    check(net.calls == calls, "no second automatic check the same day")
+
+    -- 3. Wi-Fi off: the automatic check does nothing at all
+    settings_store.epubconverter.last_update_check = nil
+    net.online = false calls = net.calls
+    plugin = start() run_queue()
+    check(net.calls == calls and top() == fm, "no Wi-Fi: no request, nothing shown")
+    net.online = true
+
+    -- 4. waits while something else is on screen
+    settings_store.epubconverter.last_update_check = nil
+    settings_store.epubconverter.skip_version = nil
+    plugin = start()
+    local blocker = InfoMessage:new{ text = "list of found books" }
+    window_stack[#window_stack + 1] = blocker
+    table.remove(queue, 1)()                             -- first attempt
+    check(#queue == 1 and top() == blocker, "busy screen: check postponed")
+    close_all() run_queue()
+    check(getmetatable(top()) == ConfirmBox, "offered once the screen is free")
+    close_all()
+
+    -- 5. manual check: offer has no skip button; a failed download leaves the plugin as it was
+    local before = read(dir .. "/main.lua") .. read(dir .. "/_meta.lua")
+    net.asset_status = 404
+    upd_menu()[1].callback() run_queue()
+    box = top()
+    check(getmetatable(box) == ConfirmBox and box.other_buttons == nil, "manual offer without skip button")
+    box.ok_callback() run_queue()
+    check(top().text:find("Couldn't update", 1, true) and top().text:find("404", 1, true), "404: " .. top().text:gsub("\n", " | "))
+    check(read(dir .. "/main.lua") .. read(dir .. "/_meta.lua") == before and not read(dir .. ".update.zip"),
+          "failed download: plugin unchanged, no leftover zip")
+    close_all()
+    net.asset_status = 200 net.truncate = true
+    upd_menu()[1].callback() run_queue() top().ok_callback() run_queue()
+    check(top().text:find("incomplete", 1, true) and read(dir .. "/_meta.lua") .. "" ~= nil
+          and read(dir .. "/main.lua") .. read(dir .. "/_meta.lua") == before, "cut-off download refused: " .. top().text:gsub("\n", " | "))
+    close_all() net.truncate = false
+
+    -- 6. the real install
+    upd_menu()[1].callback() run_queue() top().ok_callback() run_queue()
+    box = top()
+    check(getmetatable(box) == ConfirmBox and box.text:find("Updated to version 9.9", 1, true), "installed: " .. box.text:gsub("\n", " | "))
+    check(read(dir .. "/_meta.lua"):find('version = "9.9"', 1, true) and not read(dir .. ".update.zip"), "files on disk are 9.9, zip removed")
+    local leftovers = io.popen("find " .. sh_quote(dir) .. " -name '*.upd'"):read("*a")
+    check(leftovers == "", "no .upd files left")
+    box.ok_callback()
+    check(restarted, "Restart now asks KOReader to restart")
+    close_all()
+    upd_menu()[1].callback() run_queue()
+    check(top().text:find("Version 9.9 is installed. Restart", 1, true), "second check before restart: " .. top().text)
+    close_all()
+
+    -- 7. after the restart: up to date; offline manual check asks for Wi-Fi
+    plugin = start()
+    check(upd_menu()[3].text_func():find("9.9", 1, true), "menu shows 9.9 after restart")
+    upd_menu()[1].callback() run_queue()
+    check(top().text:find("You have the latest version (9.9)", 1, true), "up to date: " .. top().text)
+    close_all()
+    net.online = false
+    upd_menu()[1].callback() run_queue()
+    check(net.asked_wifi and top() == fm, "offline manual check goes through KOReader's Wi-Fi prompt")
+    net.online = true
+    net.release_status = 403
+    upd_menu()[1].callback() run_queue()
+    check(top().text:find("Couldn't check for updates", 1, true), "API error shown: " .. top().text)
+    close_all()
+
+    -- 8. switch off automatic checks
+    local auto = upd_menu()[2]
+    check(auto.checked_func(), "automatic checks on by default")
+    auto.callback()
+    settings_store.epubconverter.last_update_check = nil
+    net.release_status = 200 net.version = "v10.0" calls = net.calls
+    plugin = start() run_queue()
+    check(not auto.checked_func() and net.calls == calls, "switched off: no automatic request")
+    os.exit(0)
+end
+
 if arg[2] == "settings" then
     settings_store.home_dir = work
     local function check(cond, msg) print((cond and "PASS " or "FAIL ") .. msg) if not cond then os.exit(1) end end
@@ -192,7 +389,7 @@ if arg[2] == "settings" then
     for _, it in ipairs(list.item_table) do if it.path then n_found = n_found + 1 end end
     list.onMenuChoice(list, list.item_table[3])           -- untick first book
     list.onMenuChoice(list, list.item_table[2])           -- don't convert -> all declined
-    local forget = root[#root - 3]
+    local forget = by_text(root, "Ask again about declined books")
     check(forget.enabled_func() and forget.text_func():find(tostring(n_found)), "declined counted: " .. forget.text_func())
     forget.callback()
     check(not forget.enabled_func(), "declined list cleared")
