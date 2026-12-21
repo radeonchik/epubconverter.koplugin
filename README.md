@@ -67,7 +67,7 @@ To update, replace the folder's files and restart KOReader.
 ## Usage
 
 - **One file.** In the file browser, long-press a book and tap **To EPUB**.
-- **Several files.** Tap the **+** icon at the top left of the file browser
+- **Several files.** Tap the **+** icon at the top right of the file browser
   and choose **Select files**. Mark the books, then long-press any of them and
   tap **Selected to EPUB (N)**.
 
