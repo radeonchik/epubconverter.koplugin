@@ -1,6 +1,8 @@
 -- Smoke test of main.lua with stubbed KOReader modules.
--- luajit tests/ui_smoke.lua <workdir-with-books>
-package.path = "./?.lua;" .. package.path
+-- luajit tests/ui_smoke.lua <workdir-with-books> [scan]
+--   default: long-press "To EPUB" on every file
+--   scan:    startup scan of the home folder, checklist, convert / don't convert
+package.path = "./?.lua;./tests/?.lua;" .. package.path
 local work = assert(arg[1], "workdir")
 
 local function sh_quote(s) return "'" .. s:gsub("'", "'\\''") .. "'" end
@@ -18,6 +20,7 @@ local UIManager = {
     forceRePaint = function() end,
     nextTick = function(_, f) queue[#queue + 1] = f end,
     getTopmostVisibleWidget = function() return window_stack[#window_stack] end,
+    scheduleIn = function(_, secs, f) queue[#queue + 1] = f end,
 }
 local function widget_class()
     local C = {}
@@ -27,6 +30,12 @@ local function widget_class()
     return C
 end
 local ButtonDialog = widget_class()
+local Menu = widget_class()
+function Menu:switchItemTable(title, items, n, match, subtitle)
+    if title then self.title = title end
+    if items then self.item_table = items end
+    if subtitle then self.subtitle = subtitle end
+end
 local ConfirmBox = widget_class()
 local InfoMessage = widget_class()
 local WidgetContainer = widget_class()
@@ -83,15 +92,7 @@ with zipfile.ZipFile(out, 'w') as z:
     os.execute("rm -r " .. sh_quote(dir))
 end
 
-local lfs = {
-    attributes = function(p, what)
-        local f = io.open(p, "rb")
-        if f then f:close() return "file" end
-        local ok = os.execute("test -d " .. sh_quote(p)) == 0
-        return ok and "directory" or nil
-    end,
-    mkdir = function(p) os.execute("mkdir -p " .. sh_quote(p)) return true end,
-}
+local lfs = require("fs_shim")
 local settings_store = {}
 _G.G_reader_settings = {
     readSetting = function(_, k) return settings_store[k] end,
@@ -101,6 +102,7 @@ package.preload["ffi/archiver"] = function() return { Reader = Reader, Writer = 
 package.preload["ui/widget/buttondialog"] = function() return ButtonDialog end
 package.preload["ui/widget/confirmbox"] = function() return ConfirmBox end
 package.preload["ui/widget/infomessage"] = function() return InfoMessage end
+package.preload["ui/widget/menu"] = function() return Menu end
 package.preload["ui/widget/container/widgetcontainer"] = function() return WidgetContainer end
 package.preload["apps/filemanager/filemanager"] = function() return FileManager end
 package.preload["ui/uimanager"] = function() return UIManager end
@@ -113,6 +115,98 @@ end
 package.preload["apps/reader/readerui"] = function() return { showReader = function(_, f) note("OPEN", f) end } end
 
 -- ---------- run
+local function run_queue()
+    while #queue > 0 do table.remove(queue, 1)() end
+end
+local function find_item(items, key)
+    for _, it in ipairs(items) do if it.key == key then return it end end
+end
+
+if arg[2] == "scan" then
+    -- home folder = work dir
+    settings_store.home_dir = work
+    local function files_now()
+        local p = io.popen("cd " .. sh_quote(work) .. " && find . -type f | sort")
+        local t = p:read("*a") p:close() return t
+    end
+    local function session()
+        local Plugin = dofile("main.lua")
+        local fm = FileManager.instance
+        fm.menu = { registerToMainMenu = function(_, p) end }
+        local plugin = Plugin:new{ ui = fm }
+        plugin:init()
+        return plugin
+    end
+    local function top() return window_stack[#window_stack] end
+    local function check(cond, msg) print((cond and "PASS " or "FAIL ") .. msg) if not cond then os.exit(1) end end
+
+    -- session 1: list appears with everything ticked
+    session()
+    run_queue()
+    local menu = top()
+    check(getmetatable(menu) == Menu, "list shown at startup")
+    local books = {}
+    for _, it in ipairs(menu.item_table) do if it.path then books[#books + 1] = it end end
+    check(#books >= 3, "found " .. #books .. " books")
+    local all_ticked = true
+    for _, b in ipairs(books) do if b.mandatory ~= "✓" or b.dim then all_ticked = false end end
+    check(all_ticked, "all ticked by default")
+    check(menu.item_table[1].action == "convert" and menu.item_table[2].action == "skip", "actions on top")
+    print("  " .. menu.title .. " | " .. menu.subtitle .. " | " .. menu.item_table[1].text)
+    -- untick the second book, tick/untick the third back and forth
+    local untick = books[2].path
+    menu.onMenuChoice(menu, books[2])
+    menu.onMenuChoice(menu, books[3]); menu.onMenuChoice(menu, books[3])
+    local row2
+    for _, it in ipairs(menu.item_table) do if it.path == untick then row2 = it end end
+    check(row2.mandatory ~= "✓" and row2.dim, "tap unticks")
+    print("  " .. menu.subtitle .. " | " .. menu.item_table[1].text)
+    -- left icon: deselect all, select all
+    menu.onLeftButtonTap()
+    local dlg = top()
+    dlg.buttons[1][2].callback()
+    check(menu.item_table[1].text:find("%(0%)") ~= nil, "deselect all")
+    menu.onLeftButtonTap(); top().buttons[1][1].callback()
+    menu.onMenuChoice(menu, (function() for _, it in ipairs(menu.item_table) do if it.path == untick then return it end end end)())
+    -- convert
+    menu.onMenuChoice(menu, menu.item_table[1])
+    check(top() ~= menu, "list closed")
+    run_queue()
+    local converted = 0
+    for _, b in ipairs(books) do
+        local base = b.path:gsub("%.fb2%.zip$", ""):gsub("%.[^./]+$", "")
+        local f = io.open(base .. ".epub")
+        if f then f:close() converted = converted + 1 end
+    end
+    check(converted == #books - 1, "converted " .. converted .. " of " .. #books .. " (one unticked)")
+    check(settings_store.epubconverter.declined[untick], "unticked book remembered")
+
+    -- session 2: nothing new -> no list
+    window_stack = {}
+    session()
+    run_queue()
+    check(top() == nil or getmetatable(top()) ~= Menu, "no list on next start")
+
+    -- "find books" from the menu shows the declined one again; "Don't convert" touches nothing
+    local before = files_now()
+    local plugin = session()
+    queue = {}
+    plugin:scanNow()
+    run_queue()
+    menu = top()
+    check(getmetatable(menu) == Menu and #menu.item_table == 3, "manual search shows the declined book")
+    menu.onMenuChoice(menu, menu.item_table[2])
+    run_queue()
+    check(files_now() == before, "don't convert changes no files")
+    check(top() ~= menu, "list closed after don't convert")
+
+    -- X button: also nothing happens
+    plugin:scanNow(); run_queue(); menu = top()
+    UIManager:close(menu); run_queue()
+    check(files_now() == before, "closing the list changes no files")
+    os.exit(0)
+end
+
 local Plugin = dofile("main.lua")
 local menu_items = {}
 local plugin = Plugin:new{ ui = { menu = { registerToMainMenu = function(_, p) p:addToMainMenu(menu_items) end } } }
@@ -120,14 +214,14 @@ plugin:init()
 assert(menu_items.epubconverter, "menu not registered")
 note("MENU", menu_items.epubconverter.text)
 for _, it in ipairs(menu_items.epubconverter.sub_item_table) do note("  ITEM", it.text) end
-menu_items.epubconverter.sub_item_table[3].callback()
+for _, it in ipairs(menu_items.epubconverter.sub_item_table) do
+    if it.keep_menu_open then it.callback() end   -- "How to use"
+end
 local meta = dofile("_meta.lua")
 note("META", meta.fullname, "|", meta.description:sub(1, 60))
 local row_fn = FileManager.file_dialog_added_buttons[1]
 
-local function run_queue()
-    while #queue > 0 do table.remove(queue, 1)() end
-end
+queue = {}   -- skip the startup scan in this mode
 
 -- 1) single file, via the long-press button
 local files = {}

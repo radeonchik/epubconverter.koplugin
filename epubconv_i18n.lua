@@ -51,6 +51,16 @@ S.en = {
     b_rar = "RAR archive", b_7z = "7z archive", b_gz = "gzip archive",
     b_elf = "a program", b_exe = "a Windows program", b_audio = "an audio file", b_video = "an audio/video file",
     b_data = "binary data, not text",
+    scan_title = "Books to convert: %d",
+    scan_selected = "Selected: %d of %d",
+    scan_convert = "Convert selected (%d)",
+    scan_skip = "Don't convert",
+    scan_all = "Select all",
+    scan_none = "Deselect all",
+    opt_autoscan = "Look for books to convert at startup",
+    scan_now = "Find books to convert",
+    scan_nothing = "No books to convert in the home folder.",
+    scan_searching = "Looking for books…",
 }
 
 S.ru = {
@@ -90,6 +100,16 @@ S.ru = {
     b_rar = "архив RAR", b_7z = "архив 7z", b_gz = "архив gzip",
     b_elf = "программа", b_exe = "программа Windows", b_audio = "аудиофайл", b_video = "аудио/видеофайл",
     b_data = "двоичные данные, а не текст",
+    scan_title = "Книги для конвертации: %d",
+    scan_selected = "Выбрано: %d из %d",
+    scan_convert = "Конвертировать выбранные (%d)",
+    scan_skip = "Не конвертировать",
+    scan_all = "Выбрать все",
+    scan_none = "Снять выбор",
+    opt_autoscan = "Искать книги для конвертации при запуске",
+    scan_now = "Найти книги для конвертации",
+    scan_nothing = "В домашней папке нет книг для конвертации.",
+    scan_searching = "Ищу книги…",
 }
 
 S.uk = {
@@ -129,6 +149,16 @@ S.uk = {
     b_rar = "архів RAR", b_7z = "архів 7z", b_gz = "архів gzip",
     b_elf = "програма", b_exe = "програма Windows", b_audio = "аудіофайл", b_video = "аудіо/відеофайл",
     b_data = "двійкові дані, а не текст",
+    scan_title = "Книжки для конвертації: %d",
+    scan_selected = "Вибрано: %d з %d",
+    scan_convert = "Конвертувати вибрані (%d)",
+    scan_skip = "Не конвертувати",
+    scan_all = "Вибрати всі",
+    scan_none = "Зняти вибір",
+    opt_autoscan = "Шукати книжки для конвертації під час запуску",
+    scan_now = "Знайти книжки для конвертації",
+    scan_nothing = "У домашній теці немає книжок для конвертації.",
+    scan_searching = "Шукаю книжки…",
 }
 
 S.es = {
@@ -168,6 +198,16 @@ S.es = {
     b_rar = "archivo RAR", b_7z = "archivo 7z", b_gz = "archivo gzip",
     b_elf = "un programa", b_exe = "un programa de Windows", b_audio = "un archivo de audio", b_video = "un archivo de audio/vídeo",
     b_data = "datos binarios, no texto",
+    scan_title = "Libros para convertir: %d",
+    scan_selected = "Seleccionados: %d de %d",
+    scan_convert = "Convertir seleccionados (%d)",
+    scan_skip = "No convertir",
+    scan_all = "Seleccionar todo",
+    scan_none = "Deseleccionar todo",
+    opt_autoscan = "Buscar libros para convertir al iniciar",
+    scan_now = "Buscar libros para convertir",
+    scan_nothing = "No hay libros para convertir en la carpeta de inicio.",
+    scan_searching = "Buscando libros…",
 }
 
 S.fr = {
@@ -207,6 +247,16 @@ S.fr = {
     b_rar = "archive RAR", b_7z = "archive 7z", b_gz = "archive gzip",
     b_elf = "un programme", b_exe = "un programme Windows", b_audio = "un fichier audio", b_video = "un fichier audio/vidéo",
     b_data = "des données binaires, pas du texte",
+    scan_title = "Livres à convertir : %d",
+    scan_selected = "Sélectionnés : %d sur %d",
+    scan_convert = "Convertir la sélection (%d)",
+    scan_skip = "Ne pas convertir",
+    scan_all = "Tout sélectionner",
+    scan_none = "Tout désélectionner",
+    opt_autoscan = "Chercher des livres à convertir au démarrage",
+    scan_now = "Chercher des livres à convertir",
+    scan_nothing = "Aucun livre à convertir dans le dossier d’accueil.",
+    scan_searching = "Recherche de livres…",
 }
 
 S.pt_BR = {
@@ -246,6 +296,16 @@ S.pt_BR = {
     b_rar = "arquivo RAR", b_7z = "arquivo 7z", b_gz = "arquivo gzip",
     b_elf = "um programa", b_exe = "um programa do Windows", b_audio = "um arquivo de áudio", b_video = "um arquivo de áudio/vídeo",
     b_data = "dados binários, não texto",
+    scan_title = "Livros para converter: %d",
+    scan_selected = "Selecionados: %d de %d",
+    scan_convert = "Converter selecionados (%d)",
+    scan_skip = "Não converter",
+    scan_all = "Selecionar tudo",
+    scan_none = "Desmarcar tudo",
+    opt_autoscan = "Procurar livros para converter ao iniciar",
+    scan_now = "Procurar livros para converter",
+    scan_nothing = "Não há livros para converter na pasta inicial.",
+    scan_searching = "Procurando livros…",
 }
 
 S.pt_PT = {
@@ -285,6 +345,16 @@ S.pt_PT = {
     b_rar = "arquivo RAR", b_7z = "arquivo 7z", b_gz = "arquivo gzip",
     b_elf = "um programa", b_exe = "um programa do Windows", b_audio = "um ficheiro de áudio", b_video = "um ficheiro de áudio/vídeo",
     b_data = "dados binários, não texto",
+    scan_title = "Livros para converter: %d",
+    scan_selected = "Selecionados: %d de %d",
+    scan_convert = "Converter selecionados (%d)",
+    scan_skip = "Não converter",
+    scan_all = "Selecionar tudo",
+    scan_none = "Desmarcar tudo",
+    opt_autoscan = "Procurar livros para converter ao iniciar",
+    scan_now = "Procurar livros para converter",
+    scan_nothing = "Não há livros para converter na pasta inicial.",
+    scan_searching = "A procurar livros…",
 }
 
 S.de = {
@@ -324,6 +394,16 @@ S.de = {
     b_rar = "RAR-Archiv", b_7z = "7z-Archiv", b_gz = "gzip-Archiv",
     b_elf = "ein Programm", b_exe = "ein Windows-Programm", b_audio = "eine Audiodatei", b_video = "eine Audio-/Videodatei",
     b_data = "Binärdaten, kein Text",
+    scan_title = "Bücher zum Umwandeln: %d",
+    scan_selected = "Ausgewählt: %d von %d",
+    scan_convert = "Auswahl umwandeln (%d)",
+    scan_skip = "Nicht umwandeln",
+    scan_all = "Alle auswählen",
+    scan_none = "Auswahl aufheben",
+    opt_autoscan = "Beim Start nach Büchern zum Umwandeln suchen",
+    scan_now = "Bücher zum Umwandeln suchen",
+    scan_nothing = "Im Startordner gibt es keine Bücher zum Umwandeln.",
+    scan_searching = "Suche nach Büchern…",
 }
 
 S.it = {
@@ -363,6 +443,16 @@ S.it = {
     b_rar = "archivio RAR", b_7z = "archivio 7z", b_gz = "archivio gzip",
     b_elf = "un programma", b_exe = "un programma Windows", b_audio = "un file audio", b_video = "un file audio/video",
     b_data = "dati binari, non testo",
+    scan_title = "Libri da convertire: %d",
+    scan_selected = "Selezionati: %d di %d",
+    scan_convert = "Converti selezionati (%d)",
+    scan_skip = "Non convertire",
+    scan_all = "Seleziona tutto",
+    scan_none = "Deseleziona tutto",
+    opt_autoscan = "Cerca libri da convertire all'avvio",
+    scan_now = "Cerca libri da convertire",
+    scan_nothing = "Nessun libro da convertire nella cartella principale.",
+    scan_searching = "Ricerca dei libri…",
 }
 
 S.pl = {
@@ -402,6 +492,16 @@ S.pl = {
     b_rar = "archiwum RAR", b_7z = "archiwum 7z", b_gz = "archiwum gzip",
     b_elf = "program", b_exe = "program dla Windows", b_audio = "plik audio", b_video = "plik audio/wideo",
     b_data = "dane binarne, nie tekst",
+    scan_title = "Książki do konwersji: %d",
+    scan_selected = "Zaznaczono: %d z %d",
+    scan_convert = "Konwertuj zaznaczone (%d)",
+    scan_skip = "Nie konwertuj",
+    scan_all = "Zaznacz wszystkie",
+    scan_none = "Odznacz wszystkie",
+    opt_autoscan = "Szukaj książek do konwersji przy uruchomieniu",
+    scan_now = "Znajdź książki do konwersji",
+    scan_nothing = "W folderze domowym nie ma książek do konwersji.",
+    scan_searching = "Szukam książek…",
 }
 
 S.nl = {
@@ -441,6 +541,16 @@ S.nl = {
     b_rar = "RAR-archief", b_7z = "7z-archief", b_gz = "gzip-archief",
     b_elf = "een programma", b_exe = "een Windows-programma", b_audio = "een audiobestand", b_video = "een audio-/videobestand",
     b_data = "binaire gegevens, geen tekst",
+    scan_title = "Boeken om om te zetten: %d",
+    scan_selected = "Geselecteerd: %d van %d",
+    scan_convert = "Selectie omzetten (%d)",
+    scan_skip = "Niet omzetten",
+    scan_all = "Alles selecteren",
+    scan_none = "Selectie opheffen",
+    opt_autoscan = "Bij het opstarten zoeken naar boeken om om te zetten",
+    scan_now = "Boeken zoeken om om te zetten",
+    scan_nothing = "Geen boeken om om te zetten in de thuismap.",
+    scan_searching = "Boeken zoeken…",
 }
 
 S.tr = {
@@ -480,6 +590,16 @@ S.tr = {
     b_rar = "RAR arşivi", b_7z = "7z arşivi", b_gz = "gzip arşivi",
     b_elf = "bir program", b_exe = "bir Windows programı", b_audio = "bir ses dosyası", b_video = "bir ses/video dosyası",
     b_data = "metin değil, ikili veri",
+    scan_title = "Dönüştürülecek kitaplar: %d",
+    scan_selected = "Seçilen: %d / %d",
+    scan_convert = "Seçilenleri dönüştür (%d)",
+    scan_skip = "Dönüştürme",
+    scan_all = "Tümünü seç",
+    scan_none = "Seçimi kaldır",
+    opt_autoscan = "Başlangıçta dönüştürülecek kitapları ara",
+    scan_now = "Dönüştürülecek kitapları bul",
+    scan_nothing = "Ana klasörde dönüştürülecek kitap yok.",
+    scan_searching = "Kitaplar aranıyor…",
 }
 
 S.ar = {
@@ -519,6 +639,16 @@ S.ar = {
     b_rar = "أرشيف RAR", b_7z = "أرشيف 7z", b_gz = "أرشيف gzip",
     b_elf = "برنامج", b_exe = "برنامج Windows", b_audio = "ملف صوتي", b_video = "ملف صوت/فيديو",
     b_data = "بيانات ثنائية وليست نصًا",
+    scan_title = "كتب للتحويل: %d",
+    scan_selected = "المحدَّد: %d من %d",
+    scan_convert = "تحويل المحدَّد (%d)",
+    scan_skip = "عدم التحويل",
+    scan_all = "تحديد الكل",
+    scan_none = "إلغاء تحديد الكل",
+    opt_autoscan = "البحث عن كتب للتحويل عند بدء التشغيل",
+    scan_now = "البحث عن كتب للتحويل",
+    scan_nothing = "لا توجد كتب للتحويل في المجلد الرئيسي.",
+    scan_searching = "جارٍ البحث عن الكتب…",
 }
 
 S.fa = {
@@ -558,6 +688,16 @@ S.fa = {
     b_rar = "بایگانی RAR", b_7z = "بایگانی 7z", b_gz = "بایگانی gzip",
     b_elf = "یک برنامه", b_exe = "یک برنامهٔ Windows", b_audio = "یک فایل صوتی", b_video = "یک فایل صوتی/ویدیویی",
     b_data = "داده‌های دودویی، نه متن",
+    scan_title = "کتاب‌های قابل تبدیل: %d",
+    scan_selected = "انتخاب‌شده: %d از %d",
+    scan_convert = "تبدیل انتخاب‌شده‌ها (%d)",
+    scan_skip = "تبدیل نکن",
+    scan_all = "انتخاب همه",
+    scan_none = "لغو انتخاب همه",
+    opt_autoscan = "جست‌وجوی کتاب‌های قابل تبدیل هنگام شروع",
+    scan_now = "یافتن کتاب‌های قابل تبدیل",
+    scan_nothing = "در پوشهٔ خانه کتابی برای تبدیل نیست.",
+    scan_searching = "در حال جست‌وجوی کتاب‌ها…",
 }
 
 S.hi = {
@@ -597,6 +737,16 @@ S.hi = {
     b_rar = "RAR आर्काइव", b_7z = "7z आर्काइव", b_gz = "gzip आर्काइव",
     b_elf = "एक प्रोग्राम", b_exe = "एक Windows प्रोग्राम", b_audio = "एक ऑडियो फ़ाइल", b_video = "एक ऑडियो/वीडियो फ़ाइल",
     b_data = "बाइनरी डेटा, टेक्स्ट नहीं",
+    scan_title = "बदलने के लिए किताबें: %d",
+    scan_selected = "चुनी गईं: %d/%d",
+    scan_convert = "चुनी गई किताबें बदलें (%d)",
+    scan_skip = "न बदलें",
+    scan_all = "सभी चुनें",
+    scan_none = "चयन हटाएँ",
+    opt_autoscan = "शुरू होने पर बदलने लायक किताबें खोजें",
+    scan_now = "बदलने लायक किताबें खोजें",
+    scan_nothing = "होम फ़ोल्डर में बदलने लायक कोई किताब नहीं है।",
+    scan_searching = "किताबें खोजी जा रही हैं…",
 }
 
 S.bn = {
@@ -636,6 +786,16 @@ S.bn = {
     b_rar = "RAR আর্কাইভ", b_7z = "7z আর্কাইভ", b_gz = "gzip আর্কাইভ",
     b_elf = "একটি প্রোগ্রাম", b_exe = "একটি Windows প্রোগ্রাম", b_audio = "একটি অডিও ফাইল", b_video = "একটি অডিও/ভিডিও ফাইল",
     b_data = "বাইনারি ডেটা, টেক্সট নয়",
+    scan_title = "রূপান্তরের জন্য বই: %d",
+    scan_selected = "নির্বাচিত: %d/%d",
+    scan_convert = "নির্বাচিতগুলো রূপান্তর করুন (%d)",
+    scan_skip = "রূপান্তর করবেন না",
+    scan_all = "সব নির্বাচন করুন",
+    scan_none = "নির্বাচন সরান",
+    opt_autoscan = "চালু হওয়ার সময় রূপান্তরযোগ্য বই খুঁজুন",
+    scan_now = "রূপান্তরযোগ্য বই খুঁজুন",
+    scan_nothing = "হোম ফোল্ডারে রূপান্তরের মতো কোনো বই নেই।",
+    scan_searching = "বই খোঁজা হচ্ছে…",
 }
 
 S.id = {
@@ -675,6 +835,16 @@ S.id = {
     b_rar = "arsip RAR", b_7z = "arsip 7z", b_gz = "arsip gzip",
     b_elf = "sebuah program", b_exe = "sebuah program Windows", b_audio = "berkas audio", b_video = "berkas audio/video",
     b_data = "data biner, bukan teks",
+    scan_title = "Buku untuk dikonversi: %d",
+    scan_selected = "Dipilih: %d dari %d",
+    scan_convert = "Konversi yang dipilih (%d)",
+    scan_skip = "Jangan konversi",
+    scan_all = "Pilih semua",
+    scan_none = "Batalkan semua pilihan",
+    opt_autoscan = "Cari buku untuk dikonversi saat memulai",
+    scan_now = "Cari buku untuk dikonversi",
+    scan_nothing = "Tidak ada buku untuk dikonversi di folder beranda.",
+    scan_searching = "Mencari buku…",
 }
 
 S.vi = {
@@ -714,6 +884,16 @@ S.vi = {
     b_rar = "tệp nén RAR", b_7z = "tệp nén 7z", b_gz = "tệp nén gzip",
     b_elf = "một chương trình", b_exe = "một chương trình Windows", b_audio = "một tệp âm thanh", b_video = "một tệp âm thanh/video",
     b_data = "dữ liệu nhị phân, không phải văn bản",
+    scan_title = "Sách cần chuyển đổi: %d",
+    scan_selected = "Đã chọn: %d/%d",
+    scan_convert = "Chuyển đổi mục đã chọn (%d)",
+    scan_skip = "Không chuyển đổi",
+    scan_all = "Chọn tất cả",
+    scan_none = "Bỏ chọn tất cả",
+    opt_autoscan = "Tìm sách cần chuyển đổi khi khởi động",
+    scan_now = "Tìm sách cần chuyển đổi",
+    scan_nothing = "Không có sách cần chuyển đổi trong thư mục chính.",
+    scan_searching = "Đang tìm sách…",
 }
 
 S.zh_CN = {
@@ -753,6 +933,16 @@ S.zh_CN = {
     b_rar = "RAR 压缩包", b_7z = "7z 压缩包", b_gz = "gzip 压缩包",
     b_elf = "程序", b_exe = "Windows 程序", b_audio = "音频文件", b_video = "音频/视频文件",
     b_data = "二进制数据，不是文本",
+    scan_title = "可转换的书籍：%d",
+    scan_selected = "已选：%d/%d",
+    scan_convert = "转换所选（%d）",
+    scan_skip = "不转换",
+    scan_all = "全选",
+    scan_none = "取消全选",
+    opt_autoscan = "启动时查找可转换的书籍",
+    scan_now = "查找可转换的书籍",
+    scan_nothing = "主文件夹中没有需要转换的书籍。",
+    scan_searching = "正在查找书籍…",
 }
 
 S.zh_TW = {
@@ -792,6 +982,16 @@ S.zh_TW = {
     b_rar = "RAR 壓縮檔", b_7z = "7z 壓縮檔", b_gz = "gzip 壓縮檔",
     b_elf = "程式", b_exe = "Windows 程式", b_audio = "音訊檔", b_video = "音訊/視訊檔",
     b_data = "二進位資料，不是文字",
+    scan_title = "可轉換的書籍：%d",
+    scan_selected = "已選：%d/%d",
+    scan_convert = "轉換所選（%d）",
+    scan_skip = "不轉換",
+    scan_all = "全選",
+    scan_none = "取消全選",
+    opt_autoscan = "啟動時尋找可轉換的書籍",
+    scan_now = "尋找可轉換的書籍",
+    scan_nothing = "主資料夾中沒有需要轉換的書籍。",
+    scan_searching = "正在尋找書籍…",
 }
 
 S.ja = {
@@ -831,6 +1031,16 @@ S.ja = {
     b_rar = "RAR アーカイブ", b_7z = "7z アーカイブ", b_gz = "gzip アーカイブ",
     b_elf = "プログラム", b_exe = "Windows プログラム", b_audio = "音声ファイル", b_video = "音声/動画ファイル",
     b_data = "テキストではなくバイナリデータ",
+    scan_title = "変換できる本：%d",
+    scan_selected = "選択中：%d/%d",
+    scan_convert = "選択項目を変換（%d）",
+    scan_skip = "変換しない",
+    scan_all = "すべて選択",
+    scan_none = "選択を解除",
+    opt_autoscan = "起動時に変換できる本を探す",
+    scan_now = "変換できる本を探す",
+    scan_nothing = "ホームフォルダーに変換する本はありません。",
+    scan_searching = "本を探しています…",
 }
 
 S.ko = {
@@ -870,6 +1080,16 @@ S.ko = {
     b_rar = "RAR 압축 파일", b_7z = "7z 압축 파일", b_gz = "gzip 압축 파일",
     b_elf = "프로그램", b_exe = "Windows 프로그램", b_audio = "오디오 파일", b_video = "오디오/비디오 파일",
     b_data = "텍스트가 아닌 바이너리 데이터",
+    scan_title = "변환할 책: %d",
+    scan_selected = "선택됨: %d/%d",
+    scan_convert = "선택 항목 변환 (%d)",
+    scan_skip = "변환하지 않음",
+    scan_all = "모두 선택",
+    scan_none = "모두 선택 해제",
+    opt_autoscan = "시작할 때 변환할 책 찾기",
+    scan_now = "변환할 책 찾기",
+    scan_nothing = "홈 폴더에 변환할 책이 없습니다.",
+    scan_searching = "책을 찾는 중…",
 }
 
 -- Words written into the book itself follow the book's language, not the UI.

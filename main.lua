@@ -14,6 +14,7 @@ local ButtonDialog = require("ui/widget/buttondialog")
 local ConfirmBox = require("ui/widget/confirmbox")
 local FileManager = require("apps/filemanager/filemanager")
 local InfoMessage = require("ui/widget/infomessage")
+local Menu = require("ui/widget/menu")
 local UIManager = require("ui/uimanager")
 local WidgetContainer = require("ui/widget/container/widgetcontainer")
 local lfs = require("libs/libkoreader-lfs")
@@ -24,21 +25,14 @@ local _ = require("gettext")
 -- Loaded at plugin load time, while the plugin dir is on package.path.
 local Conv = require("epubconv")
 local L = require("epubconv_i18n")
+local Scan = require("epubconv_scan")
 local T = L.t
 
 local EPUBConverter = WidgetContainer:extend{
     name = "epubconverter",
 }
 
-local SUPPORTED = { txt = true, fb2 = true, rtf = true, doc = true, docx = true, odt = true,
-                    htm = true, html = true, xhtml = true }
-
-local function is_supported(path)
-    local low = path:lower()
-    if low:find("%.fb2%.zip$") or low:find("%.txt%.zip$") then return true end
-    local ext = low:match("%.([^%./]+)$")
-    return ext and SUPPORTED[ext] or false
-end
+local is_supported = Scan.is_supported
 
 local function split_path(path)
     local dir, name = path:match("^(.*)/([^/]+)$")
@@ -64,6 +58,8 @@ local function settings()
     local s = G_reader_settings:readSetting("epubconverter") or {}
     if s.backup_original == nil then s.backup_original = true end
     if s.open_after == nil then s.open_after = false end
+    if s.auto_scan == nil then s.auto_scan = true end
+    s.declined = s.declined or {}   -- files the user chose not to convert
     return s
 end
 
@@ -213,6 +209,165 @@ function EPUBConverter:convertFiles(files)
     UIManager:nextTick(step)
 end
 
+
+---------------------------------------------------------------- finding books in the home folder
+
+local CHECK = "✓"
+local scanned_this_session = false
+
+local function home_dir()
+    local h = G_reader_settings:readSetting("home_dir")
+    if not h then
+        local ok, fmu = pcall(require, "apps/filemanager/filemanagerutil")
+        h = ok and fmu.getDefaultDir and fmu.getDefaultDir()
+    end
+    if not h or h == "" or h == "." then return nil end
+    return h
+end
+
+-- Remember declined files; forget ones that no longer exist.
+local function remember_declined(paths)
+    local s = settings()
+    for p in pairs(s.declined) do
+        if not exists(p) then s.declined[p] = nil end
+    end
+    for _, p in ipairs(paths) do s.declined[p] = true end
+    save_settings(s)
+end
+
+function EPUBConverter:findBooks(include_declined)
+    local home = home_dir()
+    if not home then return {}, nil end
+    local files = Scan.find(home, lfs, { skip = not include_declined and settings().declined or nil })
+    return files, home
+end
+
+-- Once per KOReader session, a moment after the file browser appears.
+local scan_pending = false
+function EPUBConverter:scanOnStartup()
+    if scanned_this_session or scan_pending or not settings().auto_scan then return end
+    if not self.ui or self.ui.document then return end   -- reader, not the file browser
+    scan_pending = true
+    UIManager:scheduleIn(2, function()
+        scan_pending = false
+        -- the user may have opened a book meanwhile: try again next time the browser shows
+        local fm = FileManager.instance
+        if not fm or fm ~= self.ui or fm.tearing_down then return end
+        local ReaderUI = package.loaded["apps/reader/readerui"]
+        if ReaderUI and ReaderUI.instance then return end
+        scanned_this_session = true
+        local ok, files, home = pcall(self.findBooks, self, false)
+        if not ok then
+            logger.warn("epubconverter: scan failed", files)
+            return
+        end
+        if #files > 0 then self:showFoundBooks(files, home) end
+    end)
+end
+
+function EPUBConverter:scanNow()
+    L.set_lang(L.koreader_lang())
+    local msg = InfoMessage:new{ text = T("scan_searching"), dismissable = false }
+    UIManager:show(msg)
+    UIManager:forceRePaint()
+    UIManager:nextTick(function()
+        local ok, files, home = pcall(self.findBooks, self, true)
+        UIManager:close(msg)
+        if not ok then
+            logger.warn("epubconverter: scan failed", files)
+            files = {}
+        end
+        if #files == 0 then
+            UIManager:show(InfoMessage:new{ text = T("scan_nothing") })
+        else
+            self:showFoundBooks(files, home)
+        end
+    end)
+end
+
+-- Full-screen list, everything ticked. Tap a book to (un)tick it.
+-- "Don't convert" (or the X) changes nothing on disk.
+function EPUBConverter:showFoundBooks(files, home)
+    L.set_lang(L.koreader_lang())
+    local selected = {}
+    for _, f in ipairs(files) do selected[f] = true end
+    local menu
+
+    local function count()
+        local n = 0
+        for _ in pairs(selected) do n = n + 1 end
+        return n
+    end
+    local function shown_name(p)
+        if home and p:sub(1, #home + 1) == home .. "/" then return p:sub(#home + 2) end
+        return p
+    end
+    local function items()
+        local t = {
+            { text = T("scan_convert", count()), bold = true, action = "convert" },
+            { text = T("scan_skip"), action = "skip" },
+        }
+        for _, f in ipairs(files) do
+            t[#t + 1] = { text = shown_name(f), path = f, mandatory = selected[f] and CHECK or "  ", dim = not selected[f] }
+        end
+        return t
+    end
+    local function refresh()
+        -- -1 keeps the current page
+        menu:switchItemTable(T("scan_title", #files), items(), -1, nil, T("scan_selected", count(), #files))
+    end
+    local function finish(convert)
+        UIManager:close(menu)
+        local chosen, declined = {}, {}
+        for _, f in ipairs(files) do
+            if convert and selected[f] then chosen[#chosen + 1] = f else declined[#declined + 1] = f end
+        end
+        remember_declined(declined)
+        if #chosen > 0 then self:convertFiles(chosen) end
+    end
+    local function select_all(on)
+        for _, f in ipairs(files) do selected[f] = on or nil end
+        refresh()
+    end
+
+    menu = Menu:new{
+        title = T("scan_title", #files),
+        subtitle = T("scan_selected", count(), #files),
+        item_table = items(),
+        covers_fullscreen = true,
+        is_borderless = true,
+        is_popout = false,
+        title_bar_fm_style = true,
+        title_bar_left_icon = "appbar.menu",
+        onLeftButtonTap = function()
+            local dialog
+            dialog = ButtonDialog:new{
+                buttons = {
+                    {
+                        { text = T("scan_all"), callback = function() UIManager:close(dialog) select_all(true) end },
+                        { text = T("scan_none"), callback = function() UIManager:close(dialog) select_all(false) end },
+                    },
+                    {
+                        { text = T("scan_skip"), callback = function() UIManager:close(dialog) finish(false) end },
+                        { text = T("scan_convert", count()), callback = function() UIManager:close(dialog) finish(true) end },
+                    },
+                },
+            }
+            UIManager:show(dialog)
+        end,
+        onMenuChoice = function(_, item)
+            if item.action == "convert" then finish(true)
+            elseif item.action == "skip" then finish(false)
+            elseif item.path then
+                selected[item.path] = (not selected[item.path]) or nil
+                refresh()
+            end
+            return true
+        end,
+    }
+    UIManager:show(menu)
+end
+
 ---------------------------------------------------------------- UI
 
 -- The long-press dialog lives on different objects (file chooser, History,
@@ -265,6 +420,7 @@ function EPUBConverter:init()
     if self.ui and self.ui.menu then
         self.ui.menu:registerToMainMenu(self)
     end
+    self:scanOnStartup()
 end
 
 function EPUBConverter:addToMainMenu(menu_items)
@@ -287,6 +443,20 @@ function EPUBConverter:addToMainMenu(menu_items)
                 callback = function()
                     local s = settings()
                     s.open_after = not s.open_after
+                    save_settings(s)
+                end,
+            },
+            {
+                text = T("scan_now"),
+                callback = function() self:scanNow() end,
+                separator = true,
+            },
+            {
+                text = T("opt_autoscan"),
+                checked_func = function() return settings().auto_scan end,
+                callback = function()
+                    local s = settings()
+                    s.auto_scan = not s.auto_scan
                     save_settings(s)
                 end,
             },

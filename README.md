@@ -26,6 +26,12 @@ Long-press a book in the file browser and tap **To EPUB**. To convert several
 books, use **+** → **Select files**, mark them, long-press one and tap
 **Selected to EPUB**.
 
+When KOReader starts, the plugin checks the home folder and lists the books it
+can convert, all ticked. Untick the ones you don't want, or tap **Don't
+convert** to leave everything as is. It won't ask about those books again, but
+**Tools → EPUB converter → Find books to convert** shows them all. The startup
+check can be turned off in the same menu.
+
 Existing files are never overwritten. The original goes to a `Backup` folder
 next to it; you can turn that off in **Tools → EPUB converter**.
 
