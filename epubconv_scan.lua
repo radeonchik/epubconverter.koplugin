@@ -9,8 +9,16 @@ in tests), so this is testable on a PC.
 ]]
 local Scan = {}
 
-local SUPPORTED = { txt = true, fb2 = true, rtf = true, doc = true, docx = true, odt = true,
-                    htm = true, html = true, xhtml = true }
+-- extension -> format group (what the user switches on and off)
+local GROUP = { txt = "txt", fb2 = "fb2", doc = "doc", docx = "docx", odt = "odt", rtf = "rtf",
+                htm = "html", html = "html", xhtml = "html" }
+
+-- Format groups in menu order, with their labels.
+Scan.FORMATS = {
+    { id = "txt", label = "TXT" }, { id = "fb2", label = "FB2, FB2.ZIP" }, { id = "doc", label = "DOC" },
+    { id = "docx", label = "DOCX" }, { id = "odt", label = "ODT" }, { id = "rtf", label = "RTF" },
+    { id = "html", label = "HTML, XHTML" },
+}
 
 -- Folders that never hold the user's books (device root, Android storage...).
 local SKIP_DIRS = {
@@ -29,11 +37,17 @@ local MAX_DEPTH = 10
 local MAX_ENTRIES = 50000   -- stop walking huge trees: the e-reader is slow
 local MAX_RESULTS = 2000
 
-function Scan.is_supported(path)
+-- "book.fb2.zip" -> "fb2", "a.HTM" -> "html", "x.pdf" -> nil
+function Scan.format_of(path)
     local low = path:lower()
-    if low:find("%.fb2%.zip$") or low:find("%.txt%.zip$") then return true end
+    if low:find("%.fb2%.zip$") then return "fb2" end
+    if low:find("%.txt%.zip$") then return "txt" end
     local ext = low:match("%.([^%./]+)$")
-    return ext and SUPPORTED[ext] or false
+    return ext and GROUP[ext]
+end
+
+function Scan.is_supported(path)
+    return Scan.format_of(path) ~= nil
 end
 
 -- "dir/Book.fb2.zip" -> "Book"; "dir/Book.txt" -> "Book"
@@ -55,10 +69,12 @@ end
 -- fs: { dir = function(path) -> iterator of names, attributes = function(path) -> table|nil,
 --       symlinkattributes = optional }
 -- opts.skip: set of paths not to return (declined earlier)
+-- opts.formats: set of format groups to look for (nil = all)
 -- Returns sorted list of paths, and true if the walk was cut short.
 function Scan.find(root, fs, opts)
     opts = opts or {}
     local skip = opts.skip or {}
+    local formats = opts.formats
     local found, visited, truncated = {}, 0, false
     root = root:gsub("/+$", "")
     if root == "" then return found end
@@ -87,7 +103,8 @@ function Scan.find(root, fs, opts)
                 if attr and not (link and link.mode == "link" and attr.mode == "directory") then
                     if attr.mode == "directory" then
                         if not SKIP_DIRS[name:lower()] then walk(path, depth + 1) end
-                    elseif attr.mode == "file" and Scan.is_supported(name)
+                    elseif attr.mode == "file" and Scan.format_of(name)
+                           and (not formats or formats[Scan.format_of(name)])
                            and (attr.size or 0) >= MIN_SIZE
                            and not SKIP_NAMES[Scan.stem(name):lower()]
                            and not skip[path]

@@ -34,6 +34,13 @@ print(ok and "PASS synthetic tree (" .. #got .. " files)" or "FAIL synthetic tre
 local all = Scan.find(root, fs)
 print(#all == #expect + 1 and "PASS without skip list" or "FAIL without skip list: " .. #all)
 print(#Scan.find(root .. "/nonexistent", fs) == 0 and "PASS missing folder" or "FAIL missing folder")
+local only = Scan.find(root, fs, { formats = { fb2 = true, docx = true } })
+local names = {}
+for _, p in ipairs(only) do names[#names + 1] = p:match("[^/]+$") end
+local fok = table.concat(names, "|") == "c.docx|Б книга.FB2|Книга - Автор.fb2.zip"
+print(fok and "PASS format filter" or "FAIL format filter: " .. table.concat(names, "|"))
+ok = ok and fok
+print(#Scan.find(root, fs, { formats = {} }) == 0 and "PASS no formats -> nothing" or "FAIL no formats")
 os.execute("rm -rf " .. q(root))
 if arg[1] then
     local t0 = os.clock()

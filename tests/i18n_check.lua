@@ -4,6 +4,8 @@ local L = require("epubconv_i18n")
 local T = require("epubconv_text")
 local en = L.strings.en
 local function specs(s) local t = {} for x in s:gmatch("%%[%-%d%.]*[sdq%%]") do t[#t + 1] = x end return table.concat(t, " ") end
+-- same word as English, and correct
+local SAME_OK = { ["pl.folder_custom"] = true, ["id.folder_custom"] = true }
 local bad, langs = 0, 0
 local function fail(...) bad = bad + 1 print("FAIL", ...) end
 for lang, tbl in pairs(L.strings) do
@@ -14,7 +16,7 @@ for lang, tbl in pairs(L.strings) do
         else
             if specs(tv) ~= specs(v) then fail(lang, k, "placeholders [" .. specs(tv) .. "] vs [" .. specs(v) .. "]") end
             if not T.is_utf8(tv) then fail(lang, k, "invalid UTF-8") end
-            if lang ~= "en" and tv == v and not k:find("^b_") and k ~= "btn_one" then
+            if lang ~= "en" and tv == v and not k:find("^b_") and k ~= "btn_one" and not SAME_OK[lang .. "." .. k] then
                 -- identical to English is suspicious except for format names
                 if not tv:find("^[%w%s/%.%(%)]+$") then fail(lang, k, "not translated") end
             end

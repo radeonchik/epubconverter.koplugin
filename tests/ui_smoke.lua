@@ -1,5 +1,5 @@
 -- Smoke test of main.lua with stubbed KOReader modules.
--- luajit tests/ui_smoke.lua <workdir-with-books> [scan]
+-- luajit tests/ui_smoke.lua <workdir-with-books> [scan|settings]
 --   default: long-press "To EPUB" on every file
 --   scan:    startup scan of the home folder, checklist, convert / don't convert
 package.path = "./?.lua;./tests/?.lua;" .. package.path
@@ -103,6 +103,8 @@ package.preload["ui/widget/buttondialog"] = function() return ButtonDialog end
 package.preload["ui/widget/confirmbox"] = function() return ConfirmBox end
 package.preload["ui/widget/infomessage"] = function() return InfoMessage end
 package.preload["ui/widget/menu"] = function() return Menu end
+local PathChooser = widget_class()
+package.preload["ui/widget/pathchooser"] = function() return PathChooser end
 package.preload["ui/widget/container/widgetcontainer"] = function() return WidgetContainer end
 package.preload["apps/filemanager/filemanager"] = function() return FileManager end
 package.preload["ui/uimanager"] = function() return UIManager end
@@ -120,6 +122,105 @@ local function run_queue()
 end
 local function find_item(items, key)
     for _, it in ipairs(items) do if it.key == key then return it end end
+end
+
+if arg[2] == "settings" then
+    settings_store.home_dir = work
+    local function check(cond, msg) print((cond and "PASS " or "FAIL ") .. msg) if not cond then os.exit(1) end end
+    local function top() return window_stack[#window_stack] end
+    local function epubs()
+        local p = io.popen("cd " .. sh_quote(work) .. " && find . -name '*.epub' | sort")
+        local t = {} for l in p:lines() do t[#t + 1] = l end p:close() return t
+    end
+    local Plugin = dofile("main.lua")
+    local fm = FileManager.instance
+    local items = {}
+    fm.menu = { registerToMainMenu = function(_, p) p:addToMainMenu(items) end }
+    local plugin = Plugin:new{ ui = fm }
+    plugin:init()
+    queue = {}                                   -- no startup scan here
+    local root = items.epubconverter.sub_item_table
+    local function by_text(list, text)
+        for _, it in ipairs(list) do
+            local t = it.text or (it.text_func and it.text_func())
+            if t == text or (t and t:find(text, 1, true) == 1) then return it end
+        end
+    end
+    print("  menu:")
+    for _, it in ipairs(root) do
+        print("    " .. (it.text or it.text_func()) .. (it.sub_item_table and " ▸" or "")
+              .. (it.checked_func and (it.checked_func() and " [x]" or " [ ]") or "")
+              .. (it.enabled_func and not it.enabled_func() and " (disabled)" or ""))
+    end
+
+    -- formats: switch TXT off
+    local formats = by_text(root, "Formats to look for").sub_item_table
+    check(#formats == 7, "7 format switches")
+    local txt = by_text(formats, "TXT")
+    check(txt.checked_func(), "TXT on by default")
+    txt.callback()
+    check(not txt.checked_func(), "TXT switched off")
+    plugin:scanNow(); run_queue()
+    local list = top()
+    local has_txt = false
+    for _, it in ipairs(list.item_table) do if it.path and it.path:lower():find("%.txt$") then has_txt = true end end
+    check(getmetatable(list) == Menu and not has_txt, "list has no TXT when TXT is off")
+    UIManager:close(list)
+    txt.callback()
+    check(txt.checked_func(), "TXT back on")
+
+    -- folder: choose the subfolder, then back to home
+    local folder = by_text(root, "Folder to search").sub_item_table
+    check(folder[1].checked_func(), "home folder by default")
+    folder[2].callback()
+    local chooser = top()
+    check(getmetatable(chooser) == PathChooser and chooser.select_directory and not chooser.select_file, "folder chooser opens")
+    chooser.onConfirm(work .. "/sub")
+    check(folder[2].checked_func() and folder[2].text_func():find("/sub", 1, true), "custom folder shown: " .. folder[2].text_func())
+    plugin:scanNow(); run_queue()
+    list = top()
+    local outside = false
+    for _, it in ipairs(list.item_table) do if it.path and not it.path:find("/sub/", 1, true) then outside = true end end
+    check(not outside, "search limited to the chosen folder")
+    UIManager:close(list)
+    folder[1].callback()
+    check(folder[1].checked_func(), "back to home folder")
+
+    -- decline one book, then "ask again"
+    plugin:scanNow(); run_queue(); list = top()
+    local n_found = 0
+    for _, it in ipairs(list.item_table) do if it.path then n_found = n_found + 1 end end
+    list.onMenuChoice(list, list.item_table[3])           -- untick first book
+    list.onMenuChoice(list, list.item_table[2])           -- don't convert -> all declined
+    local forget = root[#root - 3]
+    check(forget.enabled_func() and forget.text_func():find(tostring(n_found)), "declined counted: " .. forget.text_func())
+    forget.callback()
+    check(not forget.enabled_func(), "declined list cleared")
+
+    -- convert all, stop after the first book
+    by_text(root, "Convert all found books").callback()
+    run_queue()
+    local dlg = top()
+    check(getmetatable(dlg) == ButtonDialog and dlg.title:find(tostring(n_found)), "confirmation: " .. dlg.title)
+    dlg.buttons[2][1].callback()                          -- Convert all (N)
+    -- run the first step only, then tap the progress message
+    local first = table.remove(queue, 1); first()
+    local progress = top()
+    check(progress.dismissable and progress.text:find("Tap to stop", 1, true), "progress can be stopped")
+    progress:onTapClose()
+    run_queue()
+    local summary = top()
+    check(summary.text:find("Stopped", 1, true), "summary: " .. summary.text:gsub("\n", " | "))
+    local after_stop = #epubs()
+    check(after_stop == 1, "stopped after one book (" .. after_stop .. " epub)")
+
+    -- convert all again, to the end
+    by_text(root, "Convert all found books").callback(); run_queue()
+    top().buttons[2][1].callback(); run_queue()
+    check(#epubs() == n_found, "all " .. n_found .. " converted")
+    plugin:scanNow(); run_queue()
+    check(top().text and top().text:find("No books to convert in", 1, true), "nothing left: " .. (top().text or "?"))
+    os.exit(0)
 end
 
 if arg[2] == "scan" then

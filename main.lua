@@ -60,6 +60,8 @@ local function settings()
     if s.open_after == nil then s.open_after = false end
     if s.auto_scan == nil then s.auto_scan = true end
     s.declined = s.declined or {}   -- files the user chose not to convert
+    s.formats = s.formats or {}     -- format id -> false when switched off
+    -- s.scan_dir: folder to search; nil = KOReader's home folder
     return s
 end
 
@@ -158,11 +160,12 @@ function EPUBConverter:convertFiles(files)
     local done, failed = {}, {}
     local idx = 0
     local progress
+    local stopped = false
 
     local function finish()
-        if progress then UIManager:close(progress) end
+        if progress then UIManager:close(progress) progress = nil end
         self:refreshFileManager()
-        if #failed == 0 and #done == 1 then
+        if #failed == 0 and #done == 1 and not stopped then
             local out = done[1]
             local _, out_name = split_path(out)
             if settings().open_after then
@@ -182,7 +185,11 @@ function EPUBConverter:convertFiles(files)
             return
         end
         local lines = {}
-        if #done > 0 then lines[#lines + 1] = T("converted_n", #done) end
+        if stopped then
+            lines[#lines + 1] = T("stopped_n", #done, #files)
+        elseif #done > 0 then
+            lines[#lines + 1] = T("converted_n", #done)
+        end
         for _, f in ipairs(failed) do
             local _, n = split_path(f.path)
             lines[#lines + 1] = "✗ " .. n .. ": " .. f.err
@@ -192,14 +199,27 @@ function EPUBConverter:convertFiles(files)
 
     local function step()
         idx = idx + 1
-        if idx > #files then return finish() end
+        if stopped or idx > #files then return finish() end
         local path = files[idx]
         local _, name = split_path(path)
         if progress then UIManager:close(progress) end
+        local batch = #files > 1
         progress = InfoMessage:new{
-            text = (#files > 1 and T("converting_n", idx, #files) or T("converting")) .. "\n" .. name,
-            dismissable = false,
+            text = (batch and T("converting_n", idx, #files) or T("converting")) .. "\n" .. name
+                .. (batch and ("\n\n" .. T("progress_stop")) or ""),
+            dismissable = batch,
         }
+        if batch then
+            -- a tap stops after the current book (its dismiss_callback also fires on our own close)
+            local function stop(w)
+                stopped = true
+                UIManager:close(w)
+                if progress == w then progress = nil end
+                return true
+            end
+            progress.onTapClose = stop
+            progress.onAnyKeyPressed = stop
+        end
         UIManager:show(progress)
         UIManager:forceRePaint()
         local out, err = self:convertOne(path)
@@ -235,11 +255,27 @@ local function remember_declined(paths)
     save_settings(s)
 end
 
+-- Folder to search: the chosen one if it still exists, else the home folder.
+local function scan_root()
+    local dir = settings().scan_dir
+    if dir and lfs.attributes(dir, "mode") == "directory" then return dir end
+    return home_dir()
+end
+
+local function enabled_formats()
+    local s, set = settings(), {}
+    for _, f in ipairs(Scan.FORMATS) do
+        if s.formats[f.id] ~= false then set[f.id] = true end
+    end
+    return set
+end
+
 function EPUBConverter:findBooks(include_declined)
-    local home = home_dir()
-    if not home then return {}, nil end
-    local files = Scan.find(home, lfs, { skip = not include_declined and settings().declined or nil })
-    return files, home
+    local root = scan_root()
+    if not root then return {}, nil end
+    local s = settings()
+    local files = Scan.find(root, lfs, { skip = not include_declined and s.declined or nil, formats = enabled_formats() })
+    return files, root
 end
 
 -- Once per KOReader session, a moment after the file browser appears.
@@ -265,23 +301,54 @@ function EPUBConverter:scanOnStartup()
     end)
 end
 
-function EPUBConverter:scanNow()
+-- Search with a "Looking for books…" message, then call found(files, root).
+function EPUBConverter:searchThen(found)
     L.set_lang(L.koreader_lang())
     local msg = InfoMessage:new{ text = T("scan_searching"), dismissable = false }
     UIManager:show(msg)
     UIManager:forceRePaint()
     UIManager:nextTick(function()
-        local ok, files, home = pcall(self.findBooks, self, true)
+        local ok, files, root = pcall(self.findBooks, self, true)
         UIManager:close(msg)
         if not ok then
             logger.warn("epubconverter: scan failed", files)
             files = {}
         end
         if #files == 0 then
-            UIManager:show(InfoMessage:new{ text = T("scan_nothing") })
+            UIManager:show(InfoMessage:new{ text = T("scan_nothing", root or "?") })
         else
-            self:showFoundBooks(files, home)
+            found(files, root)
         end
+    end)
+end
+
+function EPUBConverter:scanNow()
+    self:searchThen(function(files, root) self:showFoundBooks(files, root) end)
+end
+
+-- Everything found, declined books included, after one confirmation.
+function EPUBConverter:convertAll()
+    self:searchThen(function(files, root)
+        local dialog
+        dialog = ButtonDialog:new{
+            title = T("all_found", #files),
+            buttons = {
+                {
+                    { text = _("Cancel"), callback = function() UIManager:close(dialog) end },
+                    { text = T("show_list"), callback = function()
+                        UIManager:close(dialog)
+                        self:showFoundBooks(files, root)
+                    end },
+                },
+                {
+                    { text = T("convert_all_btn", #files), callback = function()
+                        UIManager:close(dialog)
+                        self:convertFiles(files)
+                    end },
+                },
+            },
+        }
+        UIManager:show(dialog)
     end)
 end
 
@@ -423,43 +490,105 @@ function EPUBConverter:init()
     self:scanOnStartup()
 end
 
+local function toggle(key)
+    return {
+        checked_func = function() return settings()[key] end,
+        callback = function()
+            local s = settings()
+            s[key] = not s[key]
+            save_settings(s)
+        end,
+    }
+end
+
+local function with(t, extra)
+    for k, v in pairs(extra) do t[k] = v end
+    return t
+end
+
 function EPUBConverter:addToMainMenu(menu_items)
+    local format_items = {}
+    for _, f in ipairs(Scan.FORMATS) do
+        format_items[#format_items + 1] = {
+            text = f.label,
+            keep_menu_open = true,
+            checked_func = function() return settings().formats[f.id] ~= false end,
+            callback = function()
+                local s = settings()
+                if s.formats[f.id] == false then s.formats[f.id] = nil else s.formats[f.id] = false end
+                save_settings(s)
+            end,
+        }
+    end
+
     menu_items.epubconverter = {
         text = T("name"),
         sorting_hint = "tools",
         sub_item_table = {
+            -- actions
+            { text = T("convert_all"), callback = function() self:convertAll() end },
+            { text = T("scan_now"), callback = function() self:scanNow() end, separator = true },
+            -- what to look for
+            with(toggle("auto_scan"), { text = T("opt_autoscan") }),
             {
-                text = T("opt_backup"),
-                checked_func = function() return settings().backup_original end,
-                callback = function()
-                    local s = settings()
-                    s.backup_original = not s.backup_original
-                    save_settings(s)
-                end,
+                text = T("folder"),
+                sub_item_table = {
+                    {
+                        text = T("folder_home"),
+                        radio = true,
+                        checked_func = function() return settings().scan_dir == nil end,
+                        callback = function()
+                            local s = settings()
+                            s.scan_dir = nil
+                            save_settings(s)
+                        end,
+                    },
+                    {
+                        text_func = function()
+                            local d = settings().scan_dir
+                            return d and T("folder_custom", d) or T("folder_choose")
+                        end,
+                        radio = true,
+                        checked_func = function() return settings().scan_dir ~= nil end,
+                        keep_menu_open = true,
+                        callback = function(touchmenu_instance)
+                            local PathChooser = require("ui/widget/pathchooser")
+                            UIManager:show(PathChooser:new{
+                                select_directory = true,
+                                select_file = false,
+                                show_files = false,
+                                path = scan_root() or "/",
+                                onConfirm = function(dir)
+                                    local s = settings()
+                                    s.scan_dir = dir
+                                    save_settings(s)
+                                    if touchmenu_instance then touchmenu_instance:updateItems() end
+                                end,
+                            })
+                        end,
+                    },
+                },
             },
+            { text = T("formats"), help_text = T("formats_help"), sub_item_table = format_items },
             {
-                text = T("opt_open"),
-                checked_func = function() return settings().open_after end,
-                callback = function()
-                    local s = settings()
-                    s.open_after = not s.open_after
-                    save_settings(s)
+                text_func = function()
+                    local n = 0
+                    for _ in pairs(settings().declined) do n = n + 1 end
+                    return T("forget", n)
                 end,
-            },
-            {
-                text = T("scan_now"),
-                callback = function() self:scanNow() end,
+                enabled_func = function() return next(settings().declined) ~= nil end,
+                keep_menu_open = true,
+                callback = function(touchmenu_instance)
+                    local s = settings()
+                    s.declined = {}
+                    save_settings(s)
+                    if touchmenu_instance then touchmenu_instance:updateItems() end
+                end,
                 separator = true,
             },
-            {
-                text = T("opt_autoscan"),
-                checked_func = function() return settings().auto_scan end,
-                callback = function()
-                    local s = settings()
-                    s.auto_scan = not s.auto_scan
-                    save_settings(s)
-                end,
-            },
+            -- what happens to files
+            with(toggle("backup_original"), { text = T("opt_backup") }),
+            with(toggle("open_after"), { text = T("opt_open"), separator = true }),
             {
                 text = T("help"),
                 keep_menu_open = true,
