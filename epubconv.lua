@@ -223,6 +223,12 @@ end
 function M.from_fb2(raw)
     local declared = raw:sub(1, 200):match("encoding%s*=%s*[\"']([^\"']+)")
     local s = T.to_utf8(raw, declared)
+    -- drop namespace prefixes from tag names: <fb:p> -> <p>
+    s = s:gsub("<(/?)[%w_%-]+:([%w_%-]+)", "<%1%2")
+    -- truncated file: close the last body so the text is not lost
+    local last_open = 0
+    for pos in s:gmatch("()<body[%s>]") do last_open = pos end
+    if last_open > 0 and not s:find("</body>", last_open, true) then s = s .. "</body>" end
     local book = { chapters = {}, images = {} }
 
     local desc = s:match("<description[^>]*>(.-)</description>")
@@ -233,12 +239,15 @@ function M.from_fb2(raw)
     for attrs, data in s:gmatch("<binary([^>]*)>(.-)</binary>") do
         local id = attr(" " .. attrs, "id")
         local mime = attr(" " .. attrs, "content%-type") or "image/jpeg"
-        if id then
-            local ext = mime:match("png") and "png" or mime:match("gif") and "gif" or "jpg"
+        local bytes = id and M.base64_decode(data)
+        -- trust the bytes, not content-type; skip broken/unknown images
+        local ext = bytes and (bytes:find("^\255\216\255") and "jpg" or bytes:find("^\137PNG\r\n\26\n") and "png"
+                               or bytes:find("^GIF8[79]a") and "gif")
+        if ext and #bytes > 32 and (ext ~= "jpg" or bytes:find("\255\217", -64, true)) then
             mime = ext == "png" and "image/png" or ext == "gif" and "image/gif" or "image/jpeg"
             local href = "images/" .. safe_id(id:gsub("%.[^.]+$", "")) .. "." .. ext
             img_href[id] = href
-            book.images[#book.images + 1] = { id = "img_" .. safe_id(id), href = href, mime = mime, data = M.base64_decode(data) }
+            book.images[#book.images + 1] = { id = "img_" .. safe_id(id), href = href, mime = mime, data = bytes }
         end
     end
     if book.cover_id and img_href[book.cover_id] then book.cover = img_href[book.cover_id] end
@@ -852,6 +861,7 @@ function M.from_rtf(s)
         else
             flush_bytes()
             local run = s:match("^[^\\{}\r\n]+", pos)
+            if run:find("[\128-\255]") and not T.is_utf8(run) then run = T.decode_8bit(run, cp) end
             put(esc(run))
             pos = pos + #run
         end
@@ -911,7 +921,7 @@ end
 
 local HTML_BLOCK = { p = 1, div = 1, h1 = 1, h2 = 1, h3 = 1, h4 = 1, h5 = 1, h6 = 1, blockquote = 1, pre = 1,
                      ul = 1, ol = 1, li = 1, table = 1, tr = 1, td = 1, th = 1, dl = 1, dt = 1, dd = 1 }
-local HTML_INLINE = { b = "strong", strong = "strong", i = "em", em = "em", u = "u", s = "del", strike = "del",
+local HTML_INLINE = { b = "strong", strong = "strong", i = "em", em = "em", u = "em", s = "del", strike = "del",
                       del = "del", sub = "sub", sup = "sup", code = "code", span = "span", a = "a", small = "small",
                       big = "big", cite = "em", q = "q" }
 local HTML_DROP = { script = true, style = true, noscript = true, iframe = true, svg = true, nav = true,
@@ -922,7 +932,7 @@ function M.from_html(raw)
     local s = T.to_utf8(raw, declared)
     local book = {}
     local title = s:match("<[Tt][Ii][Tt][Ll][Ee][^>]*>(.-)</[Tt][Ii][Tt][Ll][Ee]>")
-    if title then book.title = T.strip_tags(title):gsub("&[%w#]+;", " ") end
+    if title then book.title = T.strip_tags(fix_entities(title)) end
     local body = s:match("<[Bb][Oo][Dd][Yy][^>]*>(.*)</[Bb][Oo][Dd][Yy]>") or s
 
     local out, stack = {}, {}
@@ -995,6 +1005,98 @@ function M.from_html(raw)
     book.chapters = chapters
     book.lang = T.guess_lang(T.strip_tags(html):sub(1, 300000))
     return book
+end
+
+---------------------------------------------------------------- XHTML sanitizer
+-- Last line of defence for every chapter, whatever parser produced it:
+-- balanced tags, legal nesting, valid unique ids, links that match them.
+
+local VOID = { br = true, img = true, hr = true }
+local INLINE = { strong = true, em = true, a = true, span = true, sup = true, sub = true, del = true, code = true,
+                 small = true, big = true, q = true, b = true, i = true, tt = true }
+local CONTAINER = { div = true, blockquote = true, li = true, td = true, th = true, dd = true, body = true }
+local LISTS = { ul = true, ol = true }
+local CELL = { close = { td = true, th = true }, stop = { tr = true, table = true } }
+local DEFN = { close = { dt = true, dd = true }, stop = { dl = true } }
+local SIBLINGS = {
+    li = { close = { li = true }, stop = LISTS },
+    td = CELL, th = CELL,
+    tr = { close = { tr = true }, stop = { table = true, tbody = true, thead = true } },
+    dt = DEFN, dd = DEFN,
+}
+
+function M.xml_id(v)
+    v = v:gsub("[^%w%-_%.]", "_")
+    if not v:find("^[%a_]") then v = "x" .. v end
+    return v
+end
+
+function M.well_formed(html)
+    local out, stack, seen = {}, {}, {}
+    local n = 0
+    local function push_out(x) n = n + 1; out[n] = x end
+    local function pop_to(i) for j = #stack, i, -1 do push_out("</" .. stack[j] .. ">"); stack[j] = nil end end
+    local function find_open(name, stop)
+        for i = #stack, 1, -1 do
+            if stack[i] == name then return i end
+            if stop and stop[stack[i]] then return nil end
+        end
+    end
+    local function fix_attrs(a)
+        a = a:gsub('(%sid=")([^"]*)(")', function(pre, v, post)
+            v = M.xml_id(v)
+            local base, k = v, 1
+            while seen[v] do k = k + 1; v = base .. "_" .. k end
+            seen[v] = true
+            return pre .. v .. post
+        end)
+        a = a:gsub('(%shref=")([^"#]*)#([^"]*)(")', function(pre, file, frag, post)
+            return pre .. file .. "#" .. M.xml_id(frag) .. post
+        end)
+        return a
+    end
+    local pos, len = 1, #html
+    while pos <= len do
+        local lt = html:find("<", pos, true)
+        if not lt then push_out(html:sub(pos)); break end
+        if lt > pos then push_out(html:sub(pos, lt - 1)) end
+        local close, name, attrs, selfc, e = html:match("^<(/?)([%a][%w]*)([^<>]-)(/?)>()", lt)
+        if not name then
+            push_out("&lt;")          -- stray "<" (e.g. truncated tag)
+            pos = lt + 1
+        else
+            pos = e
+            name = name:lower()
+            if close == "/" then
+                local i = find_open(name)
+                if i then pop_to(i) end   -- unmatched closer is dropped
+            elseif VOID[name] or selfc == "/" then
+                push_out("<" .. name .. fix_attrs(attrs):gsub("%s*/?$", "") .. "/>")
+            else
+                if not INLINE[name] then
+                    -- a block closes open paragraphs/inline elements up to its container
+                    while #stack > 0 and (INLINE[stack[#stack]] or stack[#stack] == "p"
+                          or (stack[#stack]:find("^h%d$"))) do pop_to(#stack) end
+                    -- an unclosed sibling (<li>, <td>, <tr>...) is closed by the next one
+                    local sib = SIBLINGS[name]
+                    if sib then
+                        for i = #stack, 1, -1 do
+                            local t = stack[i]
+                            if sib.stop[t] then break end
+                            if sib.close[t] then pop_to(i) break end
+                        end
+                    end
+                elseif name == "a" then
+                    local i = find_open("a", CONTAINER)
+                    if i then pop_to(i) end
+                end
+                push_out("<" .. name .. fix_attrs(attrs) .. ">")
+                stack[#stack + 1] = name
+            end
+        end
+    end
+    pop_to(1)
+    return table.concat(out)
 end
 
 ---------------------------------------------------------------- EPUB writer
@@ -1087,6 +1189,9 @@ function M.write_epub(book, writer)
     nav[#nav + 1] = { title = title, src = "title.xhtml", level = 1 }
 
     for i, ch in ipairs(book.chapters) do
+        if not T.is_utf8(ch.html) then ch.html = T.repair_utf8(ch.html) or T.decode_8bit(ch.html, "cp1251") end
+        if ch.title and not T.is_utf8(ch.title) then ch.title = T.decode_8bit(ch.title, "cp1251") end
+        ch.html = M.well_formed(ch.html)
         local file = ch.file or string.format("ch%03d.xhtml", i)
         ch.file = file
         writer:add("OEBPS/" .. file, xhtml(ch.title or title, lang, '<div class="chapter">' .. ch.html .. "</div>"))
@@ -1166,7 +1271,7 @@ function M.sniff(raw)
     if raw:sub(1, 8) == "\208\207\17\224\161\177\26\225" then return "doc" end
     local head = raw:sub(1, 1024)
     if head:find("^%s*{\\rtf") or head:find("^\239\187\191{\\rtf") then return "rtf" end
-    if head:find("<FictionBook") or raw:sub(1, 4096):find("<FictionBook") then return "fb2" end
+    if raw:sub(1, 4096):find("<[%w_%-]*:?FictionBook") then return "fb2" end
     local low = head:lower()
     if low:find("<html") or low:find("<!doctype html") or low:find("<body") then return "html" end
     return "txt"
@@ -1179,7 +1284,13 @@ function M.convert(path, raw, open_zip)
     if kind == "zip" then
         local z = open_zip(path)
         if not z then return nil, "не удалось открыть архив" end
-        local names = z:list()
+        local names = z:list() or {}
+        local zread = z.read
+        function z.read(self, name)
+            local d = zread(self, name)
+            if not d then error("архив повреждён: не читается " .. name, 0) end
+            return d
+        end
         local has = {}
         for _, n in ipairs(names) do has[n] = true end
         if has["word/document.xml"] then
@@ -1221,7 +1332,17 @@ function M.convert(path, raw, open_zip)
         book = M.from_fb2(raw)
     elseif kind == "html" then
         book = M.from_html(raw)
+        -- a saved server error page ("503 Service Unavailable", "404 Not Found")
+        local text = 0
+        for _, ch in ipairs(book.chapters or {}) do text = text + #T.strip_tags(ch.html) end
+        local t = book.title or ""
+        if text < 3000 and (t:find("^%s*[45]%d%d%f[%D]") or t:find("Not Found") or t:find("Service.-Unavailable")
+                            or t:find("Forbidden") or t:find("Bad Gateway") or t:find("Too Many Requests")) then
+            return nil, "это не книга, а сохранённая страница ошибки сайта («" .. t .. "»). Скачайте файл заново"
+        end
     else
+        local why = T.binary_reason(raw)
+        if why then return nil, "это не текстовый файл: " .. why end
         book = M.from_text(T.to_utf8(raw))
     end
     if not book.chapters or #book.chapters == 0 then return nil, "в файле не найден текст" end

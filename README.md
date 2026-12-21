@@ -11,5 +11,6 @@ Files: `main.lua` (KOReader UI), `epubconv.lua` (parsers + EPUB writer),
 `_meta.lua` go to the device.
 
 Tests (PC, LuaJIT): `luajit tests/run.lua book.fb2 out.epub`,
-`luajit tests/ui_smoke.lua <dir>` (main.lua with stubbed KOReader).
+`luajit tests/ui_smoke.lua <dir>` (main.lua with stubbed KOReader),
+`python3 -I tests/edgecases.py <workdir> [epubcheck.jar]` (60 odd inputs).
 Validate with epubcheck.

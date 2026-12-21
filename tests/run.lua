@@ -30,7 +30,8 @@ local function open_zip(path)
 end
 
 local t0 = os.clock()
-local book, err = C.convert(input, raw, open_zip)
+local pok, book, err = pcall(C.convert, input, raw, open_zip)
+if not pok then book, err = nil, "crash: " .. tostring(book) end
 if not book then
     print("FAIL: " .. tostring(err))
     os.exit(1)

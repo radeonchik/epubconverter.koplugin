@@ -131,13 +131,66 @@ function T.decode_utf16(s, big_endian)
     return table.concat(out)
 end
 
+-- true = big endian, false = little endian, nil = not UTF-16
+function T.utf16_parity(s)
+    local n = math.min(#s, 4000)
+    if n < 8 then return nil end
+    local even, odd = 0, 0
+    local byte = string.byte
+    for i = 1, n - 1, 2 do
+        local a, b = byte(s, i, i + 1)
+        if a == 0 or a == 4 then even = even + 1 end
+        if b == 0 or b == 4 then odd = odd + 1 end
+    end
+    local pairs_ = math.floor(n / 2)
+    if even > pairs_ * 0.6 and odd < pairs_ * 0.1 then return true end
+    if odd > pairs_ * 0.6 and even < pairs_ * 0.1 then return false end
+    return nil
+end
+
+-- Mostly-valid UTF-8 with a few stray bytes: keep the UTF-8, decode the
+-- stray bytes as CP1251 (the usual source of such bytes in Cyrillic files).
+-- Returns fixed string and number of bad bytes, or nil if it does not look like UTF-8.
+function T.repair_utf8(s)
+    local out, n, bad, good = {}, 0, 0, 0
+    local i, len = 1, #s
+    local byte, find, sub = string.byte, string.find, string.sub
+    while i <= len do
+        local j = find(s, "[\128-\255]", i)
+        if not j then n = n + 1; out[n] = sub(s, i); break end
+        if j > i then n = n + 1; out[n] = sub(s, i, j - 1) end
+        local c = byte(s, j)
+        local k = (c >= 0xC2 and c <= 0xDF) and 1 or (c >= 0xE0 and c <= 0xEF) and 2 or (c >= 0xF0 and c <= 0xF4) and 3 or 0
+        local ok = k > 0 and j + k <= len
+        if ok then
+            for m = 1, k do
+                local cc = byte(s, j + m)
+                if cc < 0x80 or cc > 0xBF then ok = false break end
+            end
+        end
+        if ok then
+            n = n + 1; out[n] = sub(s, j, j + k); good = good + 1; i = j + k + 1
+        else
+            n = n + 1; out[n] = T.decode_8bit(sub(s, j, j), "cp1251"); bad = bad + 1; i = j + 1
+        end
+    end
+    if good < bad * 20 then return nil end
+    return table.concat(out), bad
+end
+
 -- Single-byte Cyrillic text: CP1251 or KOI8? Russian/Ukrainian prose is mostly
 -- lowercase, and lowercase lives at 0xE0-0xFF in CP1251 but 0xC0-0xDF in KOI8.
 local function guess_8bit(s)
     local sample = s:sub(1, 200000)
     local _, hi = sample:gsub("[\224-\255]", "")
     local _, mid = sample:gsub("[\192-\223]", "")
-    if hi + mid < 20 then return "cp1252" end
+    local _, high = sample:gsub("[\128-\255]", "")
+    -- Western text has few bytes in 0xC0-0xFF compared to all high bytes
+    -- (smart quotes, dashes live in 0x80-0x9F); Cyrillic text is mostly there.
+    if hi + mid == 0 or hi + mid < high * 0.5 then return "cp1252" end
+    if mid == 0 then return "cp1251" end
+    if hi == 0 then return "koi8" end
+    -- lowercase dominates: CP1251 lowercase is 0xE0-0xFF, KOI8 lowercase is 0xC0-0xDF
     return hi >= mid and "cp1251" or "koi8"
 end
 
@@ -147,14 +200,10 @@ function T.to_utf8(s, declared)
     if s:sub(1, 3) == "\239\187\191" then return s:sub(4) end
     if s:sub(1, 2) == "\255\254" then return T.decode_utf16(s:sub(3), false) end
     if s:sub(1, 2) == "\254\255" then return T.decode_utf16(s:sub(3), true) end
-    -- UTF-16 without BOM: lots of zero bytes
-    local head = s:sub(1, 2000)
-    local _, zeros = head:gsub("%z", "")
-    if #head > 20 and zeros > #head / 4 then
-        local _, even = head:gsub("%z.", "")
-        local _, odd = head:gsub(".%z", "")
-        return T.decode_utf16(s, even > odd)
-    end
+    -- UTF-16 without BOM: the high byte of almost every character is 0x00
+    -- (Latin, digits, spaces) or 0x04 (Cyrillic), always at the same parity.
+    local be = T.utf16_parity(s)
+    if be ~= nil then return T.decode_utf16(s, be) end
     declared = declared and declared:lower():gsub("[_%s]", "-")
     if declared and (declared:find("1251") or declared:find("cp1251")) then return T.decode_8bit(s, "cp1251") end
     if declared and declared:find("koi8") then return T.decode_8bit(s, "koi8") end
@@ -162,7 +211,29 @@ function T.to_utf8(s, declared)
         return T.decode_8bit(s, "cp1252")
     end
     if T.is_utf8(s) then return s end
+    local fixed = T.repair_utf8(s)
+    if fixed then return fixed end
     return T.decode_8bit(s, guess_8bit(s))
+end
+
+-- Not a text file? Returns a reason or nil.
+local MAGIC = {
+    { "^\137PNG", "картинка PNG" }, { "^\255\216\255", "картинка JPEG" }, { "^GIF8", "картинка GIF" },
+    { "^%%PDF", "PDF (его KOReader открывает и так)" }, { "^AT&TFORM", "DjVu (его KOReader открывает и так)" },
+    { "^Rar!", "архив RAR" }, { "^7z\188\175", "архив 7z" }, { "^\127ELF", "программа" }, { "^MZ", "программа Windows" },
+    { "^ID3", "аудиофайл" }, { "^OggS", "аудиофайл" }, { "^RIFF", "аудио/видеофайл" }, { "^BOOKMOBI", "MOBI" },
+    { "^\031\139", "архив gzip" },
+}
+function T.binary_reason(s)
+    for _, m in ipairs(MAGIC) do
+        if s:find(m[1]) then return m[2] end
+    end
+    if s:sub(61, 68) == "BOOKMOBI" then return "MOBI/AZW (KOReader открывает его и так)" end
+    if T.utf16_parity(s) ~= nil or s:sub(1, 2) == "\255\254" or s:sub(1, 2) == "\254\255" then return nil end
+    local sample = s:sub(1, 65536)
+    local _, ctl = sample:gsub("[%z\1-\8\14-\26\28-\31\127]", "")
+    if #sample > 0 and ctl > #sample * 0.02 then return "двоичные данные, а не текст" end
+    return nil
 end
 
 ---------------------------------------------------------------- escaping
@@ -177,8 +248,19 @@ function T.strip_ctl(s)
     return (s:gsub("[%z\1-\8\11\12\14-\31]", ""))
 end
 
+local NAMED = { amp = "&", lt = "<", gt = ">", quot = '"', apos = "'", nbsp = "\194\160" }
+function T.unescape(s)
+    return (s:gsub("&(#?[xX]?)(%w+);", function(kind, v)
+        if kind == "" then return NAMED[v] end
+        local cp = (kind == "#") and tonumber(v) or tonumber(v, 16)
+        if cp and cp > 0 and cp < 0x110000 then return utf8_char(cp) end
+    end))
+end
+
+-- Markup/XML fragment -> plain text (entities decoded; caller escapes again).
 function T.strip_tags(s)
-    return (s:gsub("<[^>]*>", ""):gsub("%s+", " "):gsub("^ ", ""):gsub(" $", ""))
+    s = s:gsub("<[^>]*>", " ")
+    return (T.unescape(s):gsub("%s+", " "):gsub("^ ", ""):gsub(" $", ""))
 end
 
 ---------------------------------------------------------------- Cyrillic-aware lowercase
@@ -281,7 +363,8 @@ function T.text_blocks(text)
     local p90, median = percentile(lens, 0.9), percentile(lens, 0.5)
     local long = 0
     for _, n in ipairs(lens) do if n >= p90 * 0.75 then long = long + 1 end end
-    local hard_wrapped = p90 >= 55 and p90 <= 110 and long >= nonempty * 0.55
+    -- hard-wrapped prose: similar line lengths AND many lines ending mid-sentence
+    local hard_wrapped = p90 >= 55 and p90 <= 110 and long >= nonempty * 0.55 and punct_end < nonempty * 0.6
     local indent_marks = indented >= nonempty * 0.05
     -- verse: short lines, stanza gaps, most lines not ending a sentence
     local verse = not hard_wrapped and median > 0 and median < 45 and p90 < 60
