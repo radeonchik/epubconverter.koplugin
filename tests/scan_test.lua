@@ -41,6 +41,33 @@ local fok = table.concat(names, "|") == "c.docx|Б книга.FB2|Книга - �
 print(fok and "PASS format filter" or "FAIL format filter: " .. table.concat(names, "|"))
 ok = ok and fok
 print(#Scan.find(root, fs, { formats = {} }) == 0 and "PASS no formats -> nothing" or "FAIL no formats")
+
+-- Backup folders: only originals whose EPUB is still next to the folder
+local b = os.tmpname() os.remove(b)
+local function bput(rel) local p = b .. "/" .. rel os.execute("mkdir -p " .. q(p:match("^(.*)/"))) local f = io.open(p, "wb") f:write("x") f:close() end
+bput("A.epub"); bput("Backup/A.txt")                        -- ours
+bput("B (2).epub"); bput("Backup/B.docx")                   -- epub got " (2)"
+bput("C.epub"); bput("Backup/C (2).rtf")                    -- backup got " (2)"
+bput("D.epub"); bput("Backup/D.fb2.zip")                    -- double extension
+bput("Backup/E.txt")                                        -- its EPUB was deleted: keep
+bput("F.epub"); bput("Backup/F.jpg")                        -- not a format we convert
+bput("Backup/photos/A.txt")                                 -- in a subfolder of Backup
+bput("Backup/.A.txt")                                       -- hidden
+bput("sub/G.epub"); bput("sub/Backup/G.odt")                -- deeper
+bput("sub/backup/A.txt")                                    -- "backup" is not our folder name
+bput("other/Backup/A.txt")                                  -- A.epub is not next to this one
+os.execute("ln -s " .. q(b .. "/A.epub") .. " " .. q(b .. "/sub/A.epub"))
+os.execute("ln -s " .. q(b .. "/Backup/A.txt") .. " " .. q(b .. "/sub/Backup/A.txt"))   -- symlink: never delete
+local bk, total = Scan.find_backups({ b }, fs)
+local bn = {}
+for _, x in ipairs(bk) do bn[#bn + 1] = x.path:sub(#b + 2) end
+local bexp = "Backup/A.txt|Backup/B.docx|Backup/C (2).rtf|Backup/D.fb2.zip|sub/Backup/G.odt"
+local bok = table.concat(bn, "|") == bexp and total == 5 and bk[1].time and bk[1].time > 0
+print(bok and "PASS backup originals (" .. #bk .. ")" or "FAIL backup originals: " .. table.concat(bn, "|") .. " total=" .. tostring(total))
+ok = ok and bok
+local bk2 = Scan.find_backups({ b, b .. "/sub" }, fs)
+print(#bk2 == #bk and "PASS overlapping roots counted once" or "FAIL overlapping roots: " .. #bk2)
+os.execute("rm -rf " .. q(b))
 os.execute("rm -rf " .. q(root))
 if arg[1] then
     local t0 = os.clock()

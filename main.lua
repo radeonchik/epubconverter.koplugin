@@ -647,6 +647,99 @@ function EPUBConverter:showFoundBooks(files, home)
     UIManager:show(menu)
 end
 
+---------------------------------------------------------------- cleaning Backup folders
+
+local OLD_DAYS = 30
+
+local function friendly_size(bytes)
+    if util.getFriendlySize then return util.getFriendlySize(bytes) end
+    if bytes >= 1024 * 1024 then return string.format("%.1f MB", bytes / 1024 / 1024) end
+    return string.format("%d KB", math.ceil(bytes / 1024))
+end
+
+-- Folders to look in: the home folder, and the search folder if it is elsewhere.
+local function backup_roots()
+    local roots = {}
+    local home = home_dir()
+    if home then roots[#roots + 1] = home end
+    local dir = scan_root()
+    if dir and (not home or (dir .. "/"):sub(1, #home + 1) ~= home .. "/") then roots[#roots + 1] = dir end
+    return roots
+end
+
+function EPUBConverter:cleanBackups()
+    L.set_lang(L.koreader_lang())
+    local msg = InfoMessage:new{ text = T("bk_searching"), dismissable = false }
+    UIManager:show(msg)
+    UIManager:forceRePaint()
+    UIManager:nextTick(function()
+        local ok, files, total = pcall(Scan.find_backups, backup_roots(), lfs)
+        UIManager:close(msg)
+        if not ok then
+            logger.warn("epubconverter: backup scan failed", files)
+            files, total = {}, 0
+        end
+        if #files == 0 then
+            UIManager:show(InfoMessage:new{ text = T("bk_none") })
+            return
+        end
+        local cutoff = os.time() - OLD_DAYS * 24 * 3600
+        local old, old_size = {}, 0
+        for _, f in ipairs(files) do
+            if f.time > 0 and f.time < cutoff then
+                old[#old + 1] = f
+                old_size = old_size + f.size
+            end
+        end
+        local title = T("bk_found", #files, friendly_size(total))
+        if #old > 0 and #old < #files then title = title .. "\n\n" .. T("bk_old", #old, friendly_size(old_size)) end
+        local dialog
+        local function delete(list)
+            UIManager:close(dialog)
+            self:deleteBackups(list)
+        end
+        local row = {}
+        if #old > 0 and #old < #files then
+            row[#row + 1] = { text = T("bk_del_old", #old), callback = function() delete(old) end }
+        end
+        row[#row + 1] = { text = T("bk_del_all", #files), callback = function() delete(files) end }
+        dialog = ButtonDialog:new{
+            title = title,
+            buttons = {
+                { { text = _("Cancel"), callback = function() UIManager:close(dialog) end } },
+                row,
+            },
+        }
+        UIManager:show(dialog)
+    end)
+end
+
+function EPUBConverter:deleteBackups(list)
+    local deleted, freed, dirs, failed = 0, 0, {}, 0
+    for _, f in ipairs(list) do
+        if os.remove(f.path) then
+            deleted = deleted + 1
+            freed = freed + f.size
+            dirs[f.path:match("^(.*)/[^/]+$")] = true
+        else
+            failed = failed + 1
+        end
+    end
+    -- a Backup folder left empty goes too (rmdir refuses a folder with anything in it)
+    for dir in pairs(dirs) do
+        local empty = true
+        for name in lfs.dir(dir) do
+            if name ~= "." and name ~= ".." then empty = false break end
+        end
+        if empty then lfs.rmdir(dir) end
+    end
+    self:refreshFileManager()
+    local text = T("bk_deleted", deleted, friendly_size(freed))
+    if failed > 0 then text = text .. "\n" .. T("bk_failed", failed) end
+    UIManager:show(InfoMessage:new{ text = text })
+end
+
+
 ---------------------------------------------------------------- UI
 
 -- The long-press dialog lives on different objects (file chooser, History,
@@ -804,6 +897,7 @@ function EPUBConverter:addToMainMenu(menu_items)
             },
             -- what happens to files
             with(toggle("backup_original"), { text = T("opt_backup") }),
+            { text = T("bk_clean"), callback = function() self:cleanBackups() end },
             with(toggle("open_after"), { text = T("opt_open"), separator = true }),
             {
                 text = T("upd_menu"),

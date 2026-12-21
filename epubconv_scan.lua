@@ -11,13 +11,13 @@ local Scan = {}
 
 -- extension -> format group (what the user switches on and off)
 local GROUP = { txt = "txt", fb2 = "fb2", doc = "doc", docx = "docx", odt = "odt", rtf = "rtf",
-                htm = "html", html = "html", xhtml = "html" }
+                htm = "html", html = "html", xhtml = "html", md = "md", markdown = "md" }
 
 -- Format groups in menu order, with their labels.
 Scan.FORMATS = {
     { id = "txt", label = "TXT" }, { id = "fb2", label = "FB2, FB2.ZIP" }, { id = "doc", label = "DOC" },
     { id = "docx", label = "DOCX" }, { id = "odt", label = "ODT" }, { id = "rtf", label = "RTF" },
-    { id = "html", label = "HTML, XHTML" },
+    { id = "html", label = "HTML, XHTML" }, { id = "md", label = "Markdown" },
 }
 
 -- Folders that never hold the user's books (device root, Android storage...).
@@ -118,6 +118,86 @@ function Scan.find(root, fs, opts)
     walk(root, 0)
     table.sort(found, function(a, b) return a:lower() < b:lower() end)
     return found, truncated
+end
+
+--[[ Originals that the converter moved to "Backup" folders.
+A file counts only if it is a format we convert and its EPUB is still next to
+the Backup folder: "dir/Backup/Book.txt" with "dir/Book.epub" (or
+"dir/Book (2).epub"). Anything else in a Backup folder is the user's own.
+Returns a sorted list of { path, size, time } (time = when the EPUB was made)
+and the total size. ]]
+local function original_stem(name)
+    -- free_path() may have added " (2)": "Book (2).txt", "Book.fb2 (2).zip"
+    name = name:gsub(" %(%d+%)(%.[^.]*)$", "%1"):gsub(" %(%d+%)$", "")
+    return (name:gsub("%.[^.]+$", ""):gsub("%.fb2$", ""):gsub("%.txt$", ""))
+end
+
+function Scan.find_backups(roots, fs)
+    local found, total, visited, seen_dir = {}, 0, 0, {}
+    local function list(dir)
+        local ok, iter, state, init = pcall(fs.dir, dir)
+        local entries = {}
+        if ok and iter then
+            pcall(function()
+                for name in iter, state, init do
+                    if name ~= "." and name ~= ".." then entries[#entries + 1] = name end
+                end
+            end)
+        end
+        return entries
+    end
+    local function walk(dir, depth)
+        if depth > MAX_DEPTH or visited > MAX_ENTRIES or seen_dir[dir] then return end
+        seen_dir[dir] = true
+        local entries = list(dir)
+        local epubs, backup = {}, nil
+        for _, name in ipairs(entries) do
+            local stem = name:match("^(.*)%.[eE][pP][uU][bB]$")
+            if stem then
+                stem = stem:gsub(" %(%d+%)$", "")
+                local a = fs.attributes(dir .. "/" .. name)
+                if a and a.mode == "file" then
+                    epubs[stem] = math.max(epubs[stem] or 0, a.modification or 0)
+                end
+            end
+        end
+        for _, name in ipairs(entries) do
+            visited = visited + 1
+            if name:sub(1, 1) ~= "." and not name:find("%.sdr$") then
+                local path = dir .. "/" .. name
+                local link = fs.symlinkattributes and fs.symlinkattributes(path)
+                local attr = fs.attributes(path)
+                if attr and attr.mode == "directory" and not (link and link.mode == "link") then
+                    if name == "Backup" then
+                        backup = path
+                    elseif not SKIP_DIRS[name:lower()] then
+                        walk(path, depth + 1)
+                    end
+                end
+            end
+        end
+        if backup and next(epubs) then
+            for _, name in ipairs(list(backup)) do
+                local path = backup .. "/" .. name
+                local link = fs.symlinkattributes and fs.symlinkattributes(path)
+                local attr = fs.attributes(path)
+                if attr and attr.mode == "file" and not (link and link.mode == "link")
+                   and name:sub(1, 1) ~= "." and Scan.format_of((name:gsub(" %(%d+%)(%.[^.]*)$", "%1"))) then
+                    local made = epubs[original_stem(name)]
+                    if made then
+                        found[#found + 1] = { path = path, size = attr.size or 0, time = made }
+                        total = total + (attr.size or 0)
+                    end
+                end
+            end
+        end
+    end
+    for _, root in ipairs(roots) do
+        root = root:gsub("/+$", "")
+        if root ~= "" then walk(root, 0) end
+    end
+    table.sort(found, function(a, b) return a.path:lower() < b.path:lower() end)
+    return found, total
 end
 
 return Scan

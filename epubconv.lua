@@ -510,7 +510,7 @@ local function headed_to_chapters(blocks)
                 size = 0
             end
             local html = b.kind == "h" and ("<h3>" .. b.html .. "</h3>")
-                      or b.kind == "img" and b.html or ("<p>" .. b.html .. "</p>")
+                      or (b.kind == "img" or b.kind == "raw") and b.html or ("<p>" .. b.html .. "</p>")
             cur.parts[#cur.parts + 1] = html
             size = size + #html
         end
@@ -522,6 +522,35 @@ local function headed_to_chapters(blocks)
         all[#all + 1] = c.html
     end
     return chapters, T.strip_tags(table.concat(all, " "):sub(1, 400000))
+end
+
+---------------------------------------------------------------- Markdown
+
+function M.from_markdown(text)
+    local blocks, meta = require("epubconv_md").parse(text)
+    -- "# Title" alone at the top is the book title; chapters are the next level
+    local min_level, count = 9, 0
+    for _, b in ipairs(blocks) do
+        if b.kind == "h" then
+            if b.level < min_level then min_level, count = b.level, 1
+            elseif b.level == min_level then count = count + 1 end
+        end
+    end
+    local title
+    if count == 1 and blocks[1] and blocks[1].kind == "h" and blocks[1].level == min_level then
+        title = blocks[1].text
+        table.remove(blocks, 1)
+    end
+    for _, b in ipairs(blocks) do
+        if b.kind == "p" then b.kind, b.html = "raw", '<p class="md">' .. b.html .. "</p>" end
+    end
+    local chapters, plain = headed_to_chapters(blocks)
+    return {
+        chapters = chapters,
+        lang = T.guess_lang(plain),
+        title = meta.title or title,
+        authors = meta.author and { meta.author } or nil,
+    }
 end
 
 ---------------------------------------------------------------- DOCX
@@ -1242,6 +1271,12 @@ p.booktitle { font-size: 1.6em; font-weight: bold; margin-bottom: 1em; }
 p.bookauthor { font-size: 1.2em; }
 td, th { border: 1px solid #888; padding: 0.2em; }
 table { border-collapse: collapse; margin: 0.5em 0; }
+p.md { text-indent: 0; margin: 0 0 0.6em; text-align: left; }
+pre { white-space: pre-wrap; font-family: monospace; font-size: 0.85em; margin: 0.6em 0; text-align: left; }
+code { font-family: monospace; font-size: 0.9em; }
+blockquote { margin: 0.6em 0 0.6em 1em; padding-left: 0.6em; border-left: 2px solid #888; }
+li { text-align: left; margin-bottom: 0.2em; }
+li p, blockquote p { text-indent: 0; }
 ]]
 
 local function xhtml(title, lang, body)
@@ -1394,6 +1429,8 @@ end
 -- open_zip(path) -> zip object with :list() and :read(name); provided by the caller
 function M.convert(path, raw, open_zip)
     local kind = M.sniff(raw)
+    local low = path:lower()
+    if (kind == "txt" or kind == "html") and (low:find("%.md$") or low:find("%.markdown$")) then kind = "md" end
     local book, err
     if kind == "zip" then
         local z = open_zip(path)
@@ -1450,6 +1487,10 @@ function M.convert(path, raw, open_zip)
         book = M.from_rtf(raw)
     elseif kind == "fb2" then
         book = M.from_fb2(raw)
+    elseif kind == "md" then
+        local why = T.binary_reason(raw)
+        if why then return nil, L.t("e_binary", L.t(why)) end
+        book = M.from_markdown(T.to_utf8(raw))
     elseif kind == "html" then
         book = M.from_html(raw)
         -- a saved server error page ("503 Service Unavailable", "404 Not Found")

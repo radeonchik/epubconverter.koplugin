@@ -1,5 +1,5 @@
 -- Smoke test of main.lua with stubbed KOReader modules.
--- luajit tests/ui_smoke.lua <workdir-with-books> [scan|settings|update]
+-- luajit tests/ui_smoke.lua <workdir-with-books> [scan|settings|update|backup]
 --   default: long-press "To EPUB" on every file
 --   scan:    startup scan of the home folder, checklist, convert / don't convert
 package.path = "./?.lua;./tests/?.lua;" .. package.path
@@ -124,6 +124,80 @@ local function find_item(items, key)
     for _, it in ipairs(items) do if it.key == key then return it end end
 end
 
+if arg[2] == "backup" then
+    settings_store.home_dir = work
+    local function check(cond, msg) print((cond and "PASS " or "FAIL ") .. msg) if not cond then os.exit(1) end end
+    local function top() return window_stack[#window_stack] end
+    local function exists(p) return os.execute("test -e " .. sh_quote(p)) == true or os.execute("test -e " .. sh_quote(p)) == 0 end
+    local function count(pattern)
+        local p = io.popen("cd " .. sh_quote(work) .. " && find . -path " .. sh_quote(pattern) .. " | wc -l")
+        local n = tonumber(p:read("*l")) p:close() return n
+    end
+    local Plugin = dofile("main.lua")
+    local fm = FileManager.instance
+    local items = {}
+    fm.menu = { registerToMainMenu = function(_, p) p:addToMainMenu(items) end }
+    local plugin = Plugin:new{ ui = fm }
+    plugin:init()
+    queue = {}
+    local clean
+    for _, it in ipairs(items.epubconverter.sub_item_table) do
+        if it.text == "Delete originals from Backup…" then clean = it end
+    end
+    check(clean ~= nil, "menu item present")
+
+    -- nothing converted yet
+    clean.callback() run_queue()
+    check(top().text:find("No originals to delete", 1, true), "nothing to delete at first")
+    UIManager:close(top())
+
+    -- convert everything for real; originals go to Backup folders
+    local books = {}
+    local p = io.popen("cd " .. sh_quote(work) .. " && find . -type f ! -name '*.epub' | sort")
+    for l in p:lines() do books[#books + 1] = work .. l:sub(2) end
+    p:close()
+    plugin:convertFiles(books) run_queue()
+    UIManager:close(top())
+    local n = count("*/Backup/*")
+    check(n == #books, n .. " originals in Backup folders")
+    -- the user's own file in a Backup folder, and an original whose EPUB was deleted
+    local f = io.open(work .. "/Backup/my-own-notes.jpg", "wb") f:write("x") f:close()
+    local sub_epub = io.popen("cd " .. sh_quote(work) .. " && ls sub/*.epub | head -1"):read("*l")
+    os.remove(work .. "/" .. sub_epub)
+    -- two of the root books were converted long ago
+    os.execute("cd " .. sh_quote(work) .. " && for e in $(ls *.epub | head -2); do touch -d '40 days ago' \"$e\"; done")
+
+    clean.callback() run_queue()
+    local dlg = top()
+    check(getmetatable(dlg) == ButtonDialog and dlg.title:find(tostring(#books - 1) .. " originals", 1, true),
+          "dialog counts " .. (#books - 1) .. " (not the jpg, not the one without EPUB): " .. dlg.title:gsub("\n", " | "))
+    check(dlg.title:find("more than 30 days ago: 2", 1, true), "two are old")
+    local row = dlg.buttons[2]
+    check(row[1].text == "Delete older (2)" and row[2].text == "Delete all (" .. (#books - 1) .. ")", "buttons: " .. row[1].text .. " / " .. row[2].text)
+    row[1].callback()
+    check(top().text:find("Deleted: 2 files", 1, true), "deleted old: " .. top().text)
+    UIManager:close(top())
+    check(count("*/Backup/*") == n + 1 - 2, "two originals gone")
+
+    -- Cancel changes nothing
+    clean.callback() run_queue()
+    dlg = top()
+    check(#dlg.buttons[2] == 1, "only Delete all left when nothing is old")
+    dlg.buttons[1][1].callback()
+    check(count("*/Backup/*") == n - 1, "cancel keeps files")
+
+    clean.callback() run_queue()
+    top().buttons[2][1].callback()
+    UIManager:close(top())
+    check(exists(work .. "/Backup/my-own-notes.jpg"), "the user's own file in Backup stays")
+    check(count("*/Backup/*") == 2, "left: the jpg and the original without EPUB")
+    check(not exists(work .. "/sub/deeper/Backup"), "an emptied Backup folder is removed")
+    check(count("*.epub") == #books - 1, "all EPUB books stay")
+    clean.callback() run_queue()
+    check(top().text:find("No originals to delete", 1, true), "nothing left to delete")
+    os.exit(0)
+end
+
 if arg[2] == "update" then
     local function check(cond, msg) print((cond and "PASS " or "FAIL ") .. msg) if not cond then os.exit(1) end end
     local function top() return window_stack[#window_stack] end
@@ -235,7 +309,8 @@ print("return " + lua(json.load(open(sys.argv[1], encoding="utf-8"))))
     box.other_buttons[1][1].callback() close_all()
     check(settings_store.epubconverter.skip_version == "9.9", "skipped version remembered")
     local version_item = upd_menu()[3]
-    check(version_item.text_func():find("2.2", 1, true) and not version_item.enabled_func(), "menu shows installed version")
+    local cur = read("_meta.lua"):match('version = "([^"]+)"')
+    check(version_item.text_func():find(cur, 1, true) and not version_item.enabled_func(), "menu shows installed version " .. cur)
 
     -- 2. next day: skipped version is not offered again; no second check the same day
     settings_store.epubconverter.last_update_check = os.time() - 25 * 3600
@@ -352,7 +427,7 @@ if arg[2] == "settings" then
 
     -- formats: switch TXT off
     local formats = by_text(root, "Formats to look for").sub_item_table
-    check(#formats == 7, "7 format switches")
+    check(#formats == 8 and formats[8].text == "Markdown", "8 format switches, Markdown last")
     local txt = by_text(formats, "TXT")
     check(txt.checked_func(), "TXT on by default")
     txt.callback()

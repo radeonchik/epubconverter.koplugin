@@ -304,6 +304,27 @@ case("article-404-in-title.html", ("<html><head><title>404 способа при
 case("page.xhtml", (f'<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>X</title></head>'
      f"<body><h2>Розділ</h2><p>{RU}</p></body></html>").encode("utf-8"), has=[RU])
 
+# ------------------------------------------------------------------ Markdown
+case("notes.md", (f"---\ntitle: Нотатки\nauthor: Леся Українка\n---\n\n# Нотатки\n\n{UK} **жирне** і *курсив*, `a<b`.\n\n"
+     "## Перший розділ\n\n1. один\n2. два\n   - вкладений\n\n- [x] зроблено\n\n> цитата\n\n```\nif a < b & c then\n```\n\n"
+     "| A | B |\n|---|---|\n| x \\| y | z |\n\n## Другий розділ\n\n[посилання](https://example.com) і [внутрішнє](other.md)\n").encode("utf-8"),
+     has=[UK, "html:<strong>жирне</strong>", "html:<em>курсив</em>", "html:<code>a&lt;b</code>", "html:<ol><li>один</li>",
+          "html:<ul><li>вкладений</li></ul>", "☑ зроблено", "html:<blockquote>", "html:<pre><code>if a &lt; b &amp; c then</code></pre>",
+          "html:<td>x | y</td>", 'html:<a href="https://example.com">посилання</a>', "внутрішнє"],
+     lacks=["---", "**", "```", "author:", "other.md"], title="Нотатки", author="Леся Українка", chapters=(3, 3), lang="uk")
+case("readme-html.md", ('<p align="center"><img src="logo.png" width="200"></p>\n<h1 align="center">Tool</h1>\n\n'
+     "A tool.<br>Second line.\n\n<details><summary>More</summary>\n\nHidden text.\n\n</details>\n\n<!-- note\nhidden -->\n").encode(),
+     has=["A tool.", "Second line.", "Hidden text.", "html:<br/>"], lacks=["<img", "details", "hidden", "align"])
+case("setext-and-rules.md", f"Розділ\n======\n\n{UK}\n\n***\n\nДругий\n------\n\n{UK}\n".encode("utf-8"),
+     has=[UK, "html:* * *"], chapters=(2, 2))
+case("only-text.markdown", f"{RU}\n\n{RU}\n".encode("utf-8"), has=[RU], title="only-text")
+case("crlf-cp1251.md", f"# Глава\r\n\r\n{RU}\r\n".encode("cp1251"), has=[RU])
+case("binary.md", b"\x89PNG\r\n\x1a\n" + bytes(range(256)) * 20, ok=False)
+case("unclosed.md", "**жирный без конца и `код без конца\n\n```\nнезакрытый блок кода <x>\n".encode("utf-8"),
+     has=["незакрытый блок кода <x>"])
+case("html-inside.md", b"<html><body><p>Not really HTML, it is markdown with a tag.</p></body></html>\n\n# Head\n\ntext\n",
+     has=["Not really HTML", "text"])
+
 
 # ------------------------------------------------------------------ run
 def epub_text(path):
