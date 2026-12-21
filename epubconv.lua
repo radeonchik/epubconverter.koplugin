@@ -6,6 +6,7 @@
 -- The archive I/O is injected (KOReader's ffi/archiver, or a stub in tests).
 local bit = require("bit")
 local T = require("epubconv_text")
+local L = require("epubconv_i18n")
 
 local esc, strip_tags = T.esc, T.strip_tags
 local M = {}
@@ -787,11 +788,11 @@ function M.from_doc(raw)
     local get, err = cfb_open(raw)
     if not get then return nil, err end
     local wd = get("WordDocument")
-    if not wd or #wd < 0x200 then return nil, "в файле нет текста Word" end
-    if u16(wd, 1) ~= 0xA5EC then return nil, "неизвестный формат Word" end
+    if not wd or #wd < 0x200 then return nil, L.t("e_doc_text") end
+    if u16(wd, 1) ~= 0xA5EC then return nil, L.t("e_doc_format") end
     local nfib = u16(wd, 3)
     local flags = u16(wd, 0x0A + 1)
-    if bit.band(flags, 0x0100) ~= 0 then return nil, "документ защищён паролем" end
+    if bit.band(flags, 0x0100) ~= 0 then return nil, L.t("e_doc_password") end
 
     local text
     if nfib < 101 then
@@ -800,7 +801,7 @@ function M.from_doc(raw)
         text = T.decode_8bit(wd:sub(fc_min + 1, fc_mac), "cp1251")
     else
         local tbl = get(bit.band(flags, 0x0200) ~= 0 and "1Table" or "0Table")
-        if not tbl then return nil, "в документе нет таблицы текста" end
+        if not tbl then return nil, L.t("e_doc_table") end
         local ccp_text = u32(wd, 0x4C + 1)
         local fc_clx, lcb_clx = u32(wd, 0x1A2 + 1), u32(wd, 0x1A6 + 1)
         local pos = fc_clx + 1
@@ -808,7 +809,7 @@ function M.from_doc(raw)
         while pos < clx_end and tbl:byte(pos) == 1 do
             pos = pos + 3 + u16(tbl, pos + 1)
         end
-        if tbl:byte(pos) ~= 2 then return nil, "не удалось прочитать структуру документа" end
+        if tbl:byte(pos) ~= 2 then return nil, L.t("e_doc_struct") end
         local lcb = u32(tbl, pos + 1)
         local plc = pos + 5
         local n = (lcb - 4) / 12
@@ -1261,7 +1262,7 @@ end
 
 -- writer: object with :add(path, data, store_uncompressed) and :close()
 function M.write_epub(book, writer)
-    local title = book.title or "Без названия"
+    local title = book.title or L.book((book.lang or "ru"):match("^%a+"), "untitled")
     local lang = (book.lang or "ru"):match("^%a+") or "ru"
     local authors = book.authors or {}
     local id = uuid()
@@ -1319,10 +1320,10 @@ function M.write_epub(book, writer)
         end
     end
     if book.notes then
-        writer:add("OEBPS/notes.xhtml", xhtml("Примечания", lang, '<div class="notes">' .. book.notes .. "</div>"))
+        writer:add("OEBPS/notes.xhtml", xhtml(L.book(lang, "notes"), lang, '<div class="notes">' .. book.notes .. "</div>"))
         item("notes", "notes.xhtml", "application/xhtml+xml")
         spine[#spine + 1] = '    <itemref idref="notes"/>'
-        nav[#nav + 1] = { title = lang == "uk" and "Примітки" or lang == "en" and "Notes" or "Примечания",
+        nav[#nav + 1] = { title = L.book(lang, "notes"),
                           src = "notes.xhtml", level = 1 }
     end
     for _, img in ipairs(book.images or {}) do
@@ -1396,12 +1397,12 @@ function M.convert(path, raw, open_zip)
     local book, err
     if kind == "zip" then
         local z = open_zip(path)
-        if not z then return nil, "не удалось открыть архив" end
+        if not z then return nil, L.t("e_zip_open") end
         local names = z:list() or {}
         local zread = z.read
         function z.read(self, name)
             local d = zread(self, name)
-            if not d then error("архив повреждён: не читается " .. name, 0) end
+            if not d then error(L.t("e_zip_read", name), 0) end
             return d
         end
         local has = {}
@@ -1441,7 +1442,7 @@ function M.convert(path, raw, open_zip)
             end
         end
         z:close()
-        if not book then return nil, "в архиве нет поддерживаемой книги" end
+        if not book then return nil, L.t("e_zip_none") end
     elseif kind == "doc" then
         book, err = M.from_doc(raw)
         if not book then return nil, err end
@@ -1457,14 +1458,14 @@ function M.convert(path, raw, open_zip)
         local t = book.title or ""
         if text < 3000 and (t:find("^%s*[45]%d%d%f[%D]") or t:find("Not Found") or t:find("Service.-Unavailable")
                             or t:find("Forbidden") or t:find("Bad Gateway") or t:find("Too Many Requests")) then
-            return nil, "это не книга, а сохранённая страница ошибки сайта («" .. t .. "»). Скачайте файл заново"
+            return nil, L.t("e_errpage", t)
         end
     else
         local why = T.binary_reason(raw)
-        if why then return nil, "это не текстовый файл: " .. why end
+        if why then return nil, L.t("e_binary", L.t(why)) end
         book = M.from_text(T.to_utf8(raw))
     end
-    if not book.chapters or #book.chapters == 0 then return nil, "в файле не найден текст" end
+    if not book.chapters or #book.chapters == 0 then return nil, L.t("e_empty") end
 
     local base = path:match("([^/]+)$"):gsub("%.[^.]+$", ""):gsub("%.fb2$", "")
     local ftitle, fauthor = M.meta_from_filename(base)

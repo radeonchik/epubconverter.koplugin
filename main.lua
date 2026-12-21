@@ -2,7 +2,7 @@
 EPUB Converter for KOReader.
 
 Long-press a TXT / FB2 / FB2.ZIP / RTF / DOC / DOCX / ODT / HTML file in the
-file browser -> "В EPUB". In selection mode the button converts every selected
+file browser -> "To EPUB" (translated, see epubconv_i18n.lua). In selection mode the button converts every selected
 file. The real format is detected from the file content, so a ".doc" that is
 really RTF or DOCX still works.
 
@@ -23,6 +23,8 @@ local _ = require("gettext")
 
 -- Loaded at plugin load time, while the plugin dir is on package.path.
 local Conv = require("epubconv")
+local L = require("epubconv_i18n")
+local T = L.t
 
 local EPUBConverter = WidgetContainer:extend{
     name = "epubconverter",
@@ -88,7 +90,7 @@ end
 local function epub_writer(path)
     local w = Archiver.Writer:new()
     if not w:open(path, "epub") then
-        return nil, w.err or "не удалось создать файл"
+        return nil, w.err or T("e_create")
     end
     local mtime = os.time()
     return {
@@ -96,7 +98,7 @@ local function epub_writer(path)
             if store then w:setZipCompression("store") end
             local ok = w:addFileFromMemory(name, data, mtime)
             if store then w:setZipCompression("deflate") end
-            if not ok then error("ошибка записи EPUB: " .. tostring(w.err)) end
+            if not ok then error(T("e_write", tostring(w.err))) end
         end,
         close = function() w:close() end,
     }
@@ -107,7 +109,7 @@ end
 -- Returns output path or nil, error
 function EPUBConverter:convertOne(path)
     local f = io.open(path, "rb")
-    if not f then return nil, "не удалось открыть файл" end
+    if not f then return nil, T("e_open") end
     local raw = f:read("*a")
     f:close()
 
@@ -115,7 +117,7 @@ function EPUBConverter:convertOne(path)
     raw = nil -- luacheck: ignore
     if not ok then
         logger.warn("epubconverter: parser crashed on", path, book)
-        return nil, "ошибка разбора: " .. tostring(book)
+        return nil, T("e_parse", tostring(book))
     end
     if not book then return nil, err end
 
@@ -136,7 +138,7 @@ function EPUBConverter:convertOne(path)
     local renamed, rerr = os.rename(tmp, out)
     if not renamed then
         os.remove(tmp)
-        return nil, "не удалось сохранить: " .. tostring(rerr)
+        return nil, T("e_save", tostring(rerr))
     end
 
     if settings().backup_original then
@@ -156,6 +158,7 @@ function EPUBConverter:refreshFileManager()
 end
 
 function EPUBConverter:convertFiles(files)
+    L.set_lang(L.koreader_lang())
     local done, failed = {}, {}
     local idx = 0
     local progress
@@ -171,9 +174,9 @@ function EPUBConverter:convertFiles(files)
                 ReaderUI:showReader(out)
             else
                 UIManager:show(ConfirmBox:new{
-                    text = "Готово: " .. out_name .. "\n\nОткрыть книгу?",
-                    ok_text = "Открыть",
-                    cancel_text = "Закрыть",
+                    text = T("done_q", out_name),
+                    ok_text = T("open"),
+                    cancel_text = T("close"),
                     ok_callback = function()
                         local ReaderUI = require("apps/reader/readerui")
                         ReaderUI:showReader(out)
@@ -183,7 +186,7 @@ function EPUBConverter:convertFiles(files)
             return
         end
         local lines = {}
-        if #done > 0 then lines[#lines + 1] = "Сконвертировано: " .. #done end
+        if #done > 0 then lines[#lines + 1] = T("converted_n", #done) end
         for _, f in ipairs(failed) do
             local _, n = split_path(f.path)
             lines[#lines + 1] = "✗ " .. n .. ": " .. f.err
@@ -198,7 +201,7 @@ function EPUBConverter:convertFiles(files)
         local _, name = split_path(path)
         if progress then UIManager:close(progress) end
         progress = InfoMessage:new{
-            text = (#files > 1 and string.format("Конвертирую %d из %d…\n", idx, #files) or "Конвертирую…\n") .. name,
+            text = (#files > 1 and T("converting_n", idx, #files) or T("converting")) .. "\n" .. name,
             dismissable = false,
         }
         UIManager:show(progress)
@@ -232,6 +235,7 @@ local function selected_supported()
 end
 
 function EPUBConverter:init()
+    L.set_lang(L.koreader_lang())
     -- Registered on the FileManager class so it also shows up in History,
     -- Collections and File search dialogs (they use the same row list).
     FileManager.addFileDialogButtons(FileManager, "epubconverter", function(file, is_file)
@@ -239,7 +243,7 @@ function EPUBConverter:init()
         local selected = selected_supported()
         if #selected > 0 then
             return {{
-                text = string.format("Выбранные в EPUB (%d)", #selected),
+                text = T("btn_many", #selected),
                 callback = function()
                     close_file_dialog()
                     -- leave selection mode: converted originals may move to Backup
@@ -251,7 +255,7 @@ function EPUBConverter:init()
         end
         if not is_supported(file) then return nil end
         return {{
-            text = "В EPUB",
+            text = T("btn_one"),
             callback = function()
                 close_file_dialog()
                 self:convertFiles({ file })
@@ -265,11 +269,11 @@ end
 
 function EPUBConverter:addToMainMenu(menu_items)
     menu_items.epubconverter = {
-        text = "Конвертер в EPUB",
+        text = T("name"),
         sorting_hint = "tools",
         sub_item_table = {
             {
-                text = "Убирать исходный файл в папку Backup",
+                text = T("opt_backup"),
                 checked_func = function() return settings().backup_original end,
                 callback = function()
                     local s = settings()
@@ -278,7 +282,7 @@ function EPUBConverter:addToMainMenu(menu_items)
                 end,
             },
             {
-                text = "Сразу открывать книгу после конвертации",
+                text = T("opt_open"),
                 checked_func = function() return settings().open_after end,
                 callback = function()
                     local s = settings()
@@ -287,15 +291,12 @@ function EPUBConverter:addToMainMenu(menu_items)
                 end,
             },
             {
-                text = "Как пользоваться",
+                text = T("help"),
                 keep_menu_open = true,
                 callback = function()
                     UIManager:show(InfoMessage:new{
-                        text = "Долгое нажатие на файл в библиотеке → «В EPUB».\n\n"
-                            .. "Форматы: TXT, FB2, FB2.ZIP, RTF, DOC, DOCX, ODT, HTML. "
-                            .. "Кодировка (UTF-8, CP1251, KOI8, UTF-16) определяется сама.\n\n"
-                            .. "Несколько файлов: включите режим выбора (значок «+» сверху → «Выбрать файлы»), "
-                            .. "отметьте книги и долгим нажатием на любую из них выберите «Выбранные в EPUB».",
+                        -- "Select files" is KOReader's own button, so take its own translation
+                        text = T("help_text", T("btn_one"), _("Select files"), T("btn_many_plain")),
                     })
                 end,
             },

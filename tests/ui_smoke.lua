@@ -107,7 +107,9 @@ package.preload["ui/uimanager"] = function() return UIManager end
 package.preload["libs/libkoreader-lfs"] = function() return lfs end
 package.preload["logger"] = function() return { warn = function(...) note("WARN", ...) end, dbg = function() end } end
 package.preload["util"] = function() return {} end
-package.preload["gettext"] = function() return function(s) return s end end
+package.preload["gettext"] = function()
+    return setmetatable({ current_lang = os.getenv("UI_LANG") or "C" }, { __call = function(_, s) return s end })
+end
 package.preload["apps/reader/readerui"] = function() return { showReader = function(_, f) note("OPEN", f) end } end
 
 -- ---------- run
@@ -116,6 +118,11 @@ local menu_items = {}
 local plugin = Plugin:new{ ui = { menu = { registerToMainMenu = function(_, p) p:addToMainMenu(menu_items) end } } }
 plugin:init()
 assert(menu_items.epubconverter, "menu not registered")
+note("MENU", menu_items.epubconverter.text)
+for _, it in ipairs(menu_items.epubconverter.sub_item_table) do note("  ITEM", it.text) end
+menu_items.epubconverter.sub_item_table[3].callback()
+local meta = dofile("_meta.lua")
+note("META", meta.fullname, "|", meta.description:sub(1, 60))
 local row_fn = FileManager.file_dialog_added_buttons[1]
 
 local function run_queue()

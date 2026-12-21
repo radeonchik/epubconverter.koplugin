@@ -1,8 +1,10 @@
-local _ = require("gettext")
+-- Loaded by KOReader while this plugin's folder is on package.path.
+local L = require("epubconv_i18n")
+L.set_lang(L.koreader_lang())
 
 return {
     name = "epubconverter",
-    fullname = _("Конвертер в EPUB"),
-    description = _("Конвертирует TXT, FB2, FB2.ZIP, RTF, DOC, DOCX, ODT и HTML в EPUB с главами, оглавлением, обложкой и примечаниями. Пункт «В EPUB» в меню долгого нажатия на файл."),
-    version = "2.0",
+    fullname = L.t("name"),
+    description = L.t("desc"),
+    version = "2.1",
 }

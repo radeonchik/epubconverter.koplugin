@@ -218,21 +218,22 @@ end
 
 -- Not a text file? Returns a reason or nil.
 local MAGIC = {
-    { "^\137PNG", "картинка PNG" }, { "^\255\216\255", "картинка JPEG" }, { "^GIF8", "картинка GIF" },
-    { "^%%PDF", "PDF (его KOReader открывает и так)" }, { "^AT&TFORM", "DjVu (его KOReader открывает и так)" },
-    { "^Rar!", "архив RAR" }, { "^7z\188\175", "архив 7z" }, { "^\127ELF", "программа" }, { "^MZ", "программа Windows" },
-    { "^ID3", "аудиофайл" }, { "^OggS", "аудиофайл" }, { "^RIFF", "аудио/видеофайл" }, { "^BOOKMOBI", "MOBI" },
-    { "^\031\139", "архив gzip" },
+    { "^\137PNG", "b_png" }, { "^\255\216\255", "b_jpeg" }, { "^GIF8", "b_gif" },
+    { "^%%PDF", "b_pdf" }, { "^AT&TFORM", "b_djvu" },
+    { "^Rar!", "b_rar" }, { "^7z\188\175", "b_7z" }, { "^\127ELF", "b_elf" }, { "^MZ", "b_exe" },
+    { "^ID3", "b_audio" }, { "^OggS", "b_audio" }, { "^RIFF", "b_video" }, { "^BOOKMOBI", "b_mobi" },
+    { "^\031\139", "b_gz" },
 }
+-- returns an i18n key (see epubconv_i18n.lua) or nil
 function T.binary_reason(s)
     for _, m in ipairs(MAGIC) do
         if s:find(m[1]) then return m[2] end
     end
-    if s:sub(61, 68) == "BOOKMOBI" then return "MOBI/AZW (KOReader открывает его и так)" end
+    if s:sub(61, 68) == "BOOKMOBI" then return "b_mobi" end
     if T.utf16_parity(s) ~= nil or s:sub(1, 2) == "\255\254" or s:sub(1, 2) == "\254\255" then return nil end
     local sample = s:sub(1, 65536)
     local _, ctl = sample:gsub("[%z\1-\8\14-\26\28-\31\127]", "")
-    if #sample > 0 and ctl > #sample * 0.02 then return "двоичные данные, а не текст" end
+    if #sample > 0 and ctl > #sample * 0.02 then return "b_data" end
     return nil
 end
 
