@@ -68,6 +68,7 @@ os.execute("rm -r " .. sh_quote(tmp))
 
 local toc = 0
 for _, c in ipairs(book.chapters) do if c.title then toc = toc + 1 end end
-print(string.format("OK %s: format=%s title=%q authors=%q lang=%s chapters=%d toc=%d images=%d notes=%s  %.2fs",
+print(string.format("OK %s: format=%s title=%q authors=%q lang=%s chapters=%d toc=%d images=%d%s notes=%s  %.2fs",
     output:match("[^/]+$"), book.format, book.title, table.concat(book.authors or {}, ", "), book.lang,
-    #book.chapters, toc, #(book.images or {}), book.notes and "yes" or "no", secs))
+    #book.chapters, toc, #(book.images or {}), (book.skipped_images or 0) > 0 and (" (skipped " .. book.skipped_images .. ")") or "",
+    book.notes and "yes" or "no", secs))

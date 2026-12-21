@@ -18,9 +18,11 @@ RU = "Съешь же ещё этих мягких французских бул
 MOJIBAKE = ["Ð", "Ñ", "Ã", "\ufffd", "Р°", "Рѕ", "Ð°"]
 
 CASES = []
-def case(name, data, ok=True, has=(), lacks=(), title=None, chapters=None, author=None, lang=None, opf_has=(), opf_lacks=()):
+def case(name, data, ok=True, has=(), lacks=(), title=None, chapters=None, author=None, lang=None, opf_has=(), opf_lacks=(),
+         images=None, order=None):
     CASES.append(dict(name=name, data=data, ok=ok, has=list(has), lacks=list(lacks) + (MOJIBAKE if ok else []),
-                      title=title, chapters=chapters, author=author, lang=lang, opf_has=opf_has, opf_lacks=opf_lacks))
+                      title=title, chapters=chapters, author=author, lang=lang, opf_has=opf_has, opf_lacks=opf_lacks,
+                      images=images, order=order))
 
 def zbytes(files, broken=False):
     b = io.BytesIO()
@@ -171,6 +173,97 @@ case("notes-lists.odt", odt(
     '<style:style style:name="I"><style:text-properties fo:font-style="italic"/></style:style>'),
     has=["пункт списку", "html:<strong>жирний <em>і курсив</em></strong>", "новий рядок", "Текст далі"], lacks=["виноска"], chapters=(2, 2))
 
+# ------------------------------------------------------------------ pictures in DOCX / ODT
+from PIL import Image
+def _img(fmt, w=40, h=30, color=(200, 30, 30), noise=False):
+    im = Image.new("RGB", (w, h), color)
+    if noise:
+        im = Image.frombytes("RGB", (w, h), os.urandom(w * h * 3))
+    b = io.BytesIO(); im.save(b, fmt); return b.getvalue()
+PNG_A, JPG_B, GIF_C = _img("PNG"), _img("JPEG", color=(30, 200, 30)), _img("GIF", color=(30, 30, 200))
+EMF = b"\x01\x00\x00\x00" + b"\x00" * 36 + b" EMF" + b"\x00" * 200
+TIFF = _img("TIFF")
+
+R = 'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
+def drawing(rid):
+    return ('<w:r><w:drawing><wp:inline><wp:docPr id="1" name="Pic" descr="опис"/><a:graphic><a:graphicData>'
+            f'<pic:pic><pic:blipFill><a:blip r:embed="{rid}"/></pic:blipFill></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>')
+def run(t): return f'<w:r><w:t xml:space="preserve">{t}</w:t></w:r>'
+def docx_img(body, rels, media):
+    files = {
+        "[Content_Types].xml": '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>',
+        "word/document.xml": f'<?xml version="1.0" encoding="UTF-8"?><w:document {W} {R} xmlns:wp="wp" xmlns:a="a" xmlns:pic="pic" '
+                             f'xmlns:mc="mc" xmlns:v="v" xmlns:wps="wps"><w:body>{body}</w:body></w:document>',
+        "word/_rels/document.xml.rels": '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            + "".join(f'<Relationship Id="{i}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="{t}"{x}/>'
+                      for i, t, x in rels) + "</Relationships>",
+    }
+    files.update(media)
+    return zbytes(files)
+case("pictures.docx", docx_img(
+    p("Розділ перший", "1") +
+    "<w:p>" + drawing("rIdA") + "</w:p>" +                                       # picture-only paragraph
+    "<w:p>" + run("до картинки ") + drawing("rIdB") + run(" після картинки") + "</w:p>" +   # picture mid-paragraph
+    "<w:p><w:r><w:pict><v:shape><v:imagedata r:id=\"rIdC\" o:title=\"\"/></v:shape></w:pict></w:r>" + run("VML-підпис") + "</w:p>" +
+    "<w:p>" + drawing("rIdA") + "</w:p>" +                                       # same picture again -> one file
+    "<w:p>" + drawing("rIdEmf") + run("емф пропущено") + "</w:p>" +
+    "<w:p>" + drawing("rIdTif") + drawing("rIdExt") + drawing("rIdMissing") + drawing("rIdNone") + run("решта пропущена") + "</w:p>" +
+    # Word 2010+ text box: Choice (wps) with nested paragraphs, Fallback (VML) duplicate
+    "<w:p>" + run("перед блоком ") + '<w:r><mc:AlternateContent><mc:Choice Requires="wps"><w:drawing><wps:txbx><w:txbxContent>'
+    + p("текст у рамці") + "<w:p>" + drawing("rIdB") + "</w:p>" +
+    '</w:txbxContent></wps:txbx></w:drawing></mc:Choice><mc:Fallback><w:pict><v:textbox><w:txbxContent>' + p("текст у рамці") +
+    '<w:p><w:r><w:pict><v:imagedata r:id="rIdB"/></w:pict></w:r></w:p></w:txbxContent></v:textbox></w:pict></mc:Fallback></mc:AlternateContent></w:r>'
+    + run("після блоку") + "</w:p>" +
+    p("Розділ другий", "1") + "<w:p>" + drawing("rIdUp") + "</w:p>" + p("кінець"),
+    [("rIdA", "media/a.png", ""), ("rIdB", "media/b.jpeg", ""), ("rIdC", "/word/media/c.gif", ""), ("rIdEmf", "media/x.emf", ""),
+     ("rIdTif", "media/t.tiff", ""), ("rIdExt", "http://example.com/x.png", ' TargetMode="External"'),
+     ("rIdMissing", "media/nope.png", ""), ("rIdUp", "../word/media/./a.png", "")],
+    {"word/media/a.png": PNG_A, "word/media/b.jpeg": JPG_B, "word/media/c.gif": GIF_C, "word/media/x.emf": EMF, "word/media/t.tiff": TIFF}),
+    images=3, has=["емф пропущено", "решта пропущена"],
+    order=["Розділ перший", "[IMG]", "до картинки", "[IMG]", "після картинки", "[IMG]", "VML-підпис", "[IMG]",
+           "емф пропущено", "решта пропущена", "текст у рамці", "[IMG]", "перед блоком", "після блоку",
+           "Розділ другий", "[IMG]", "кінець"],
+    lacks=["текст у рамці текст у рамці"], chapters=(2, 2))
+
+def _with_styles(data):
+    b = io.BytesIO(data); zin = zipfile.ZipFile(b); out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        for n in zin.namelist(): z.writestr(n, zin.read(n))
+        z.writestr("word/styles.xml", f'<?xml version="1.0"?><w:styles {W}>{STY}</w:styles>')
+    return out.getvalue()
+CASES[-1]["data"] = _with_styles(CASES[-1]["data"])
+
+def odt_img(body, media, auto=""):
+    files = {"mimetype": "application/vnd.oasis.opendocument.text",
+             "content.xml": f'<?xml version="1.0"?><office:document-content {ODT_NS} xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" '
+                            f'xmlns:xlink="http://www.w3.org/1999/xlink"><office:automatic-styles>{auto}</office:automatic-styles>'
+                            f"<office:body><office:text>{body}</office:text></office:body></office:document-content>"}
+    files.update(media)
+    return zbytes(files)
+def frame(*hrefs, inner=""):
+    return '<draw:frame draw:name="f" text:anchor-type="as-char">' + "".join(f'<draw:image xlink:href="{h}" xlink:type="simple"/>' for h in hrefs) + inner + "</draw:frame>"
+case("pictures.odt", odt_img(
+    '<text:h text:outline-level="1">Перший</text:h>'
+    + frame("Pictures/a.png") +                                           # page-anchored, outside any paragraph
+    '<text:p>' + frame("Pictures/a.png") + '</text:p>'                    # same image again
+    '<text:p>до ' + frame("Pictures/b.jpg") + ' після</text:p>'
+    '<text:p>' + frame("Pictures/vector.svg", "Pictures/c.gif") + "</text:p>"   # SVG with PNG/GIF fallback: one picture
+    # LibreOffice caption: frame > text-box > paragraph with image frame and caption text
+    '<text:p><draw:frame draw:name="cap"><draw:text-box><text:p>' + frame("Pictures/b.jpg") +
+    'Рисунок 1: підпис</text:p></draw:text-box></draw:frame>текст після рамки</text:p>'
+    '<text:p>' + frame("http://example.com/x.png") + frame("Pictures/missing.png") + frame("Pictures/t.tiff") +
+    '<draw:frame><draw:object xlink:href="./Object 1"/><draw:image xlink:href="./ObjectReplacements/Object 1"/></draw:frame>формула пропущена</text:p>'
+    '<text:h text:outline-level="1">Другий</text:h><text:p>кінець</text:p>',
+    {"Pictures/a.png": PNG_A, "Pictures/b.jpg": JPG_B, "Pictures/c.gif": GIF_C, "Pictures/vector.svg": b"<svg xmlns='http://www.w3.org/2000/svg'/>" + b" " * 40,
+     "Pictures/t.tiff": TIFF, "ObjectReplacements/Object 1": b"VCLMTF" + b"\x00" * 100}),
+    images=3, chapters=(2, 2),
+    order=["Перший", "[IMG]", "[IMG]", "до", "[IMG]", "після", "[IMG]", "[IMG]", "Рисунок 1: підпис", "текст після рамки",
+           "формула пропущена", "Другий", "кінець"])
+BIG = _img("PNG", 3000, 3000, noise=True)   # ~27 MB of incompressible pixels
+case("huge-pictures.docx", docx_img("".join("<w:p>" + drawing(f"r{i}") + "</w:p>" for i in range(4)) + p("текст"),
+     [(f"r{i}", f"media/big{i}.png", "") for i in range(4)], {f"word/media/big{i}.png": BIG for i in range(4)}),
+     images=min(4, (80 * 1024 * 1024) // len(BIG)), has=["текст"])
+
 # ------------------------------------------------------------------ DOC (fake / disguised)
 case("rtf-as.doc", f"{{\\rtf1\\ansi\\ansicpg1251 {{\\b Жирний}} текст \\u1111?\\par}}".encode("cp1251"), has=["Жирний"])
 case("html-as.doc", f"<html><body><p>{RU}</p></body></html>".encode("utf-8"), has=[RU])
@@ -245,7 +338,7 @@ for c in CASES:
         problems.append("should have been rejected, but produced a book")
     if converted:
         body, opf, ncx, mt = epub_text(out)
-        plain = html.unescape(re.sub(r"<[^>]+>", "", body))
+        plain = html.unescape(re.sub(r"<[^>]+>", "", re.sub(r"<img[^>]*>", " [IMG] ", body)))
         for s in c["has"]:
             hay, s = (body, s[5:]) if s.startswith("html:") else (plain, s)
             if s not in hay:
@@ -271,6 +364,18 @@ for c in CASES:
             lo, hi = c["chapters"]
             if not (lo <= n <= hi):
                 problems.append(f"chapters {n} not in {lo}..{hi}")
+        if c["images"] is not None:
+            n = len(re.findall(r'media-type="image/', opf))
+            if n != c["images"]: problems.append(f"images {n} != {c['images']}")
+        if c["order"]:
+            flat = " ".join(plain.split())
+            pos = 0
+            for x in c["order"]:
+                i = flat.find(x, pos)
+                if i < 0:
+                    problems.append(f"order: {x!r} not found after {flat[max(0,pos-40):pos]!r}")
+                    break
+                pos = i + len(x)
         for x in c["opf_has"]:
             if x not in opf: problems.append(f"OPF lacks {x!r}")
         for x in c["opf_lacks"]:

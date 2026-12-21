@@ -89,6 +89,30 @@ local function tokens(s)
 end
 M.tokens = tokens
 
+-- Iterate <tag ...>body</tag> and <tag .../> (exact tag name), yielding " attrs", body.
+function M.elements(xml, tag)
+    local pos = 1
+    local open = "<" .. tag:gsub("%-", "%%-") .. "([%s/>])"
+    local close = "</" .. tag .. ">"
+    return function()
+        while true do
+            local s, e, ch = xml:find(open, pos)
+            if not s then return nil end
+            local gt = ch == ">" and e or xml:find(">", e, true)
+            if not gt then return nil end
+            local attrs = " " .. xml:sub(e, gt - 1):gsub("^[%s]", "")
+            if attrs:find("/%s*$") then
+                pos = gt + 1
+                return attrs:gsub("/%s*$", ""), ""
+            end
+            local c = xml:find(close, gt + 1, true)
+            if not c then return nil end
+            pos = c + #close
+            return attrs, xml:sub(gt + 1, c - 1)
+        end
+    end
+end
+
 local function attr(attrs, name)
     -- matches name="v", ns:name="v", name='v'
     return attrs:match("[%s:]" .. name .. "%s*=%s*\"([^\"]*)\"") or attrs:match("[%s:]" .. name .. "%s*=%s*'([^']*)'")
@@ -393,6 +417,80 @@ end
 
 -- blocks: { {kind="h", level=n, html=, text=} | {kind="p", html=} }
 -- The highest heading level present starts chapters, the next one becomes <h3>.
+-- Image format by its bytes (only what EPUB readers must support).
+function M.image_type(bytes)
+    if type(bytes) ~= "string" or #bytes < 32 then return nil end
+    if bytes:find("^\255\216\255") then return "jpg", "image/jpeg" end
+    if bytes:find("^\137PNG\r\n\26\n") then return "png", "image/png" end
+    if bytes:find("^GIF8[79]a") then return "gif", "image/gif" end
+end
+
+local IMAGE_BUDGET = 80 * 1024 * 1024   -- keep memory sane on the e-reader
+
+-- Returns load(path) -> href|nil, collecting images into book.images.
+local function image_loader(z, has, book)
+    book.images = book.images or {}
+    local by_path, total = {}, 0
+    book.skipped_images = 0
+    return function(path)
+        if not path then return nil end
+        local cached = by_path[path]
+        if cached ~= nil then return cached or nil end
+        by_path[path] = false
+        if not has[path] then book.skipped_images = book.skipped_images + 1 return nil end
+        local ok, data = pcall(z.read, z, path)
+        local ext, mime = M.image_type(ok and data)
+        if not ext or total + #data > IMAGE_BUDGET then
+            book.skipped_images = book.skipped_images + 1   -- EMF/WMF/TIFF/BMP, broken, or too much
+            return nil
+        end
+        total = total + #data
+        local n = #book.images + 1
+        local href = string.format("images/img%03d.%s", n, ext)
+        book.images[n] = { id = string.format("img%03d", n), href = href, mime = mime, data = data }
+        by_path[path] = href
+        return href
+    end
+end
+
+-- Normalize "word/../media/x.png" style paths.
+local function zip_path(base, target)
+    if target:sub(1, 1) == "/" then return target:sub(2) end
+    local parts = {}
+    for seg in (base .. target):gmatch("[^/]+") do
+        if seg == ".." then parts[#parts] = nil elseif seg ~= "." then parts[#parts + 1] = seg end
+    end
+    return table.concat(parts, "/")
+end
+
+-- A paragraph's pieces (html strings and {img=href}) -> blocks; images
+-- become their own centred blocks, text around them stays in order.
+local function emit_paragraph(blocks, pieces, lvl)
+    local seg, first = {}, true
+    local function flush()
+        local html = table.concat(seg):gsub("</strong><strong>", ""):gsub("</em><em>", "")
+        seg = {}
+        local text = T.strip_tags(html)
+        if text:find("%S") then
+            if lvl and lvl <= 3 and first then
+                blocks[#blocks + 1] = { kind = "h", level = lvl, html = html, text = text }
+            else
+                blocks[#blocks + 1] = { kind = "p", html = html }
+            end
+            first = false
+        end
+    end
+    for _, x in ipairs(pieces) do
+        if type(x) == "table" then
+            flush()
+            blocks[#blocks + 1] = { kind = "img", html = '<div class="img"><img src="' .. x.img .. '" alt=""/></div>' }
+        else
+            seg[#seg + 1] = x
+        end
+    end
+    flush()
+end
+
 local function headed_to_chapters(blocks)
     local min_level = 9
     for _, b in ipairs(blocks) do
@@ -410,7 +508,8 @@ local function headed_to_chapters(blocks)
                 chapters[#chapters + 1] = cur
                 size = 0
             end
-            local html = b.kind == "h" and ("<h3>" .. b.html .. "</h3>") or ("<p>" .. b.html .. "</p>")
+            local html = b.kind == "h" and ("<h3>" .. b.html .. "</h3>")
+                      or b.kind == "img" and b.html or ("<p>" .. b.html .. "</p>")
             cur.parts[#cur.parts + 1] = html
             size = size + #html
         end
@@ -431,11 +530,11 @@ local function ooxml_on(attrs)
     return not v or not (v == "0" or v == "false" or v == "off" or v == "none")
 end
 
-function M.from_docx(document_xml, styles_xml)
+function M.from_docx(document_xml, styles_xml, rels_xml, load_image)
     -- style id -> heading level
     local heading = {}
     if styles_xml then
-        for sattrs, sbody in styles_xml:gmatch("<w:style([^>]*)>(.-)</w:style>") do
+        for sattrs, sbody in M.elements(styles_xml, "w:style") do
             local id = attr(sattrs, "styleId")
             local name = sbody:match('<w:name w:val="([^"]+)"')
             local lvl = sbody:match('<w:outlineLvl w:val="(%d+)"')
@@ -449,52 +548,61 @@ function M.from_docx(document_xml, styles_xml)
         end
     end
 
-    local blocks = {} -- {kind="h"/"p", level=, html=, text=}
-    local p_html, p_text, p_style, p_outline
+    -- relationship id -> zip path of the picture
+    local rel = {}
+    if rels_xml then
+        for a in rels_xml:gmatch("<Relationship%s([^>]*)") do
+            local id, target, mode = attr(" " .. a, "Id"), attr(" " .. a, "Target"), attr(" " .. a, "TargetMode")
+            if id and target and mode ~= "External" then rel[id] = zip_path("word/", target) end
+        end
+    end
+
+    local blocks = {} -- {kind="h"/"p"/"img", level=, html=, text=}
+    local P            -- current paragraph {pieces=, style=, outline=}
+    local outer = {}   -- paragraphs suspended by a nested one (text boxes)
     local r_bold, r_ital, in_rpr, in_t, in_ppr = false, false, false, false, false
-    local skip = 0 -- inside footnote refs, field instructions, deleted text...
+    local skip = 0 -- inside field instructions, deleted text, compatibility fallbacks...
+
+    local function add_image(rid)
+        local href = P and skip == 0 and load_image and rid and load_image(rel[rid])
+        if href then P.pieces[#P.pieces + 1] = { img = href } end
+    end
 
     for kind, name, attrs, closing, selfclosing in tokens(document_xml) do
         if kind == "text" then
-            if in_t and skip == 0 and p_html then
+            if in_t and skip == 0 and P then
                 local t = name
                 if r_bold then t = "<strong>" .. t .. "</strong>" end
                 if r_ital then t = "<em>" .. t .. "</em>" end
-                p_html[#p_html + 1] = t
-                p_text[#p_text + 1] = name
+                P.pieces[#P.pieces + 1] = t
             end
         elseif name == "p" then
-            if not closing then
-                p_html, p_text, p_style, p_outline = {}, {}, nil, nil
-                if selfclosing then p_html = nil end
-            elseif p_html then
-                local html = table.concat(p_html):gsub("</strong><strong>", ""):gsub("</em><em>", "")
-                local text = table.concat(p_text)
-                local lvl = p_outline or (p_style and heading[p_style])
-                if text:find("%S") then
-                    if lvl and lvl <= 3 then
-                        blocks[#blocks + 1] = { kind = "h", level = lvl, html = html, text = T.strip_tags(text) }
-                    else
-                        blocks[#blocks + 1] = { kind = "p", html = html }
-                    end
-                end
-                p_html = nil
+            if not closing and not selfclosing then
+                if P then outer[#outer + 1] = P end
+                P = { pieces = {} }
+            elseif closing and P then
+                local lvl = P.outline or (P.style and heading[P.style])
+                emit_paragraph(blocks, P.pieces, lvl)
+                P = table.remove(outer)
             end
         elseif name == "ppr" then in_ppr = not closing and not selfclosing
-        elseif name == "pstyle" and in_ppr then p_style = attr(attrs, "val")
-        elseif name == "outlinelvl" and in_ppr then p_outline = tonumber(attr(attrs, "val") or "") and tonumber(attr(attrs, "val")) + 1
+        elseif name == "pstyle" and in_ppr and P then P.style = attr(attrs, "val")
+        elseif name == "outlinelvl" and in_ppr and P then
+            local v = tonumber(attr(attrs, "val") or "")
+            P.outline = v and v + 1
         elseif name == "r" then
             if not closing then r_bold, r_ital = false, false end
         elseif name == "rpr" then in_rpr = not closing and not selfclosing
         elseif (name == "b") and in_rpr and not closing then r_bold = ooxml_on(attrs)
         elseif (name == "i") and in_rpr and not closing then r_ital = ooxml_on(attrs)
         elseif name == "t" then in_t = not closing and not selfclosing
-        elseif name == "tab" and p_html and not in_ppr and skip == 0 then p_html[#p_html + 1] = " "; p_text[#p_text + 1] = " "
-        elseif name == "br" and p_html and skip == 0 then
-            local typ = attr(attrs, "type")
-            if typ ~= "page" then p_html[#p_html + 1] = "<br/>" end
-        elseif name == "instrtext" or name == "deltext" or name == "del" then
-            -- field codes and tracked deletions are not shown text
+        elseif name == "tab" and P and not in_ppr and skip == 0 then P.pieces[#P.pieces + 1] = " "
+        elseif name == "br" and P and skip == 0 then
+            if attr(attrs, "type") ~= "page" then P.pieces[#P.pieces + 1] = "<br/>" end
+        elseif name == "blip" and not closing then add_image(attr(attrs, "embed"))
+        elseif name == "imagedata" and not closing then add_image(attr(attrs, "id"))
+        elseif name == "instrtext" or name == "deltext" or name == "del" or name == "fallback" then
+            -- field codes, tracked deletions and mc:Fallback duplicates are not shown
             if not selfclosing then skip = skip + (closing and -1 or 1) end
             if skip < 0 then skip = 0 end
         end
@@ -513,11 +621,11 @@ local function odt_style_level(name)
     if name == "Title" then return 1 end
 end
 
-function M.from_odt(content_xml, styles_xml)
+function M.from_odt(content_xml, styles_xml, load_image)
     -- automatic styles: bold / italic / parent paragraph style
     local bold, ital, level = {}, {}, {}
     local function scan(xml)
-        for sattrs, sbody in xml:gmatch("<style:style([^>]*)>(.-)</style:style>") do
+        for sattrs, sbody in M.elements(xml, "style:style") do
             local name = attr(sattrs, "name")
             if name then
                 if sbody:find('fo:font%-weight="bold"') then bold[name] = true end
@@ -531,10 +639,11 @@ function M.from_odt(content_xml, styles_xml)
 
     local body = content_xml:match("<office:text[^>]*>(.*)</office:text>") or content_xml
     local blocks = {}
-    local cur, span_stack, skip = nil, {}, 0
+    local cur, outer, span_stack, skip = nil, {}, {}, 0
+    local frame_taken = false
     for kind, name, attrs, closing, selfclosing in tokens(body) do
         if kind == "text" then
-            if cur and skip == 0 then cur.html[#cur.html + 1] = name; cur.text[#cur.text + 1] = name end
+            if cur and skip == 0 then cur.pieces[#cur.pieces + 1] = name end
         elseif name == "note" or name == "annotation" then
             if not selfclosing then skip = math.max(0, skip + (closing and -1 or 1)) end
         elseif skip > 0 then
@@ -543,32 +652,36 @@ function M.from_odt(content_xml, styles_xml)
             if not closing and not selfclosing then
                 local st = attr(attrs, "style%-name")
                 local lvl = name == "h" and tonumber(attr(attrs, "outline%-level") or "") or (st and (level[st] or odt_style_level(st)))
-                cur = { html = {}, text = {}, level = lvl }
+                if cur then outer[#outer + 1] = cur end   -- caption/text box inside a frame
+                cur = { pieces = {}, level = lvl }
             elseif closing and cur then
-                local text = table.concat(cur.text)
-                if text:find("%S") then
-                    if cur.level and cur.level <= 3 then
-                        blocks[#blocks + 1] = { kind = "h", level = cur.level, html = table.concat(cur.html), text = text }
-                    else
-                        blocks[#blocks + 1] = { kind = "p", html = table.concat(cur.html) }
-                    end
-                end
-                cur = nil
+                emit_paragraph(blocks, cur.pieces, cur.level)
+                cur = table.remove(outer)
+            end
+        elseif name == "frame" and not selfclosing then
+            frame_taken = false   -- a frame may list the same picture twice (SVG + PNG fallback)
+        elseif name == "image" and not closing and load_image and not frame_taken then
+            local href = attr(attrs, "href")
+            local src = href and not href:find("^%a+://") and load_image(zip_path("", href))
+            if src then
+                frame_taken = true
+                if cur then cur.pieces[#cur.pieces + 1] = { img = src }
+                else emit_paragraph(blocks, { { img = src } }) end   -- frame anchored to the page
             end
         elseif name == "span" and cur then
             if closing then
                 local w = table.remove(span_stack)
-                if w then cur.html[#cur.html + 1] = w end
+                if w then cur.pieces[#cur.pieces + 1] = w end
             elseif not selfclosing then
                 local st = attr(attrs, "style%-name")
                 local open, close = "", ""
                 if st and bold[st] then open, close = open .. "<strong>", "</strong>" .. close end
                 if st and ital[st] then open, close = open .. "<em>", "</em>" .. close end
-                cur.html[#cur.html + 1] = open
+                cur.pieces[#cur.pieces + 1] = open
                 span_stack[#span_stack + 1] = close
             end
-        elseif name == "line-break" and cur then cur.html[#cur.html + 1] = "<br/>"
-        elseif (name == "s" or name == "tab") and cur then cur.html[#cur.html + 1] = " "; cur.text[#cur.text + 1] = " "
+        elseif name == "line-break" and cur then cur.pieces[#cur.pieces + 1] = "<br/>"
+        elseif (name == "s" or name == "tab") and cur then cur.pieces[#cur.pieces + 1] = " "
         end
     end
     local chapters, plain = headed_to_chapters(blocks)
@@ -1294,7 +1407,11 @@ function M.convert(path, raw, open_zip)
         local has = {}
         for _, n in ipairs(names) do has[n] = true end
         if has["word/document.xml"] then
-            book = M.from_docx(z:read("word/document.xml"), has["word/styles.xml"] and z:read("word/styles.xml"))
+            local img_book = {}
+            book = M.from_docx(z:read("word/document.xml"), has["word/styles.xml"] and z:read("word/styles.xml"),
+                               has["word/_rels/document.xml.rels"] and z:read("word/_rels/document.xml.rels"),
+                               image_loader(z, has, img_book))
+            book.images, book.skipped_images = img_book.images, img_book.skipped_images
             local core = has["docProps/core.xml"] and z:read("docProps/core.xml")
             if core then
                 local t = core:match("<dc:title>(.-)</dc:title>")
@@ -1303,7 +1420,9 @@ function M.convert(path, raw, open_zip)
                 if a and a:find("%S") then book.authors = { strip_tags(a) } end
             end
         elseif has["content.xml"] and has["mimetype"] then
-            book = M.from_odt(z:read("content.xml"), has["styles.xml"] and z:read("styles.xml"))
+            local img_book = {}
+            book = M.from_odt(z:read("content.xml"), has["styles.xml"] and z:read("styles.xml"), image_loader(z, has, img_book))
+            book.images, book.skipped_images = img_book.images, img_book.skipped_images
             local meta = has["meta.xml"] and z:read("meta.xml")
             if meta then
                 local t = meta:match("<dc:title>(.-)</dc:title>")
